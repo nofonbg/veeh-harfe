@@ -1,0 +1,34 @@
+name: Deploy zu GitHub Pages
+
+# Statische App unter web/ – kein Build nötig: das Verzeichnis web/
+# wird direkt als Seiten-Root deployet (index.html, css/, js/ relativ).
+# Pages-Source im Repo muss „GitHub Actions" sein (einmalig per API
+# gesetzt: build_type=workflow).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4
