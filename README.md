@@ -15,9 +15,6 @@ Die vollständige Dokumentation (Start, Formate, Optionen, Struktur, Lizenzen)
 steht in [`web/README.md`](web/README.md) – die App selbst liegt im Ordner
 [`web/`](web/).
 
-> Hinweis: Das Repository ist zunächst privat; die Live-Demo (GitHub Pages)
-> wird daher erst mit einer Veröffentlichung erreichbar.
-
 [![Veeh-Harfe – Vorlagen-Generator](docs/veeh-harfe.jpg)](docs/veeh-harfe.jpg)
 
 ## Lizenz
