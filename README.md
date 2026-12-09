@@ -19,6 +19,4 @@ steht in [`web/README.md`](web/README.md) – die App selbst liegt im Ordner
 
 ## Lizenz
 
-MIT – siehe [`LICENSE`](LICENSE). Urheberrechtlich geschütztes Notenschrifttum
-wird nicht mitverteilt; Quellenmaterial liegt außerhalb der Versionierung
-(`Quellen/`, via `.gitignore`).
+MIT – siehe [`LICENSE`](LICENSE). 
