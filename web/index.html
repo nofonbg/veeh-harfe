@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Veeh-Harfe – Vorlagen-Generator</title>
+  <link rel="stylesheet" href="css/style.css?v=27">
+</head>
+<body>
+  <main>
+    <div class="layout">
+      <div class="col-input">
+        <!-- Layout „Karten": jede Gruppe als eigene Karte -->
+        <section class="card">
+          <h2 class="card-title">Datei</h2>
+          <div id="dropzone" class="ants-on">
+            <!-- Laufende Ameisen (animierte Strichlinien) solange keine
+                 eigene Datei geladen ist; gestylt in style.css -->
+            <svg class="ants" aria-hidden="true" focusable="false"><rect/></svg>
+            <p><strong>Datei hierher ziehen</strong> oder klicken zum Auswählen</p>
+            <div class="hint formats">
+              <p class="formats-title">Unterstützt:</p>
+              <p>mid, mscz, mscx, musicxml, mxl, abc, ly, ily</p>
+              <p>png, jpg, pdf (nur mit OMR)</p>
+            </div>
+            <input type="file" id="file" hidden
+                   accept=".mid,.midi,.mscz,.mscx,.musicxml,.mxl,.xml,.abc,.abh,.ly,.ily,.png,.jpg,.jpeg,.gif,.webp,.pdf">
+          </div>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Optionen</h2>
+          <section id="harpControls">
+            <label>Harfentyp:
+              <select id="harp"></select>
+            </label>
+          </section>
+
+          <section id="midiControls">
+            <label>Takte: <input type="number" id="bars" value="10" min="1" max="200"></label>
+            <label id="channelGroup">Kanal:
+              <select id="channel"></select>
+            </label>
+            <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
+          </section>
+
+          <section id="msczControls">
+            <label>Staff:
+              <select id="staff"></select>
+            </label>
+            <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
+            <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
+          </section>
+
+          <section id="scoreControls">
+            <div class="voice-group">
+              <span class="voice-group-title">Stimmen für linke und rechte Hand</span>
+              <label>1. Stimme:
+                <select id="scoreVoice"></select>
+              </label>
+              <label>2. Stimme:
+                <select id="scoreVoice2"></select>
+              </label>
+            </div>
+            <label>Ab Takt:
+              <input type="number" id="scoreFirstBar" value="1" min="1">
+            </label>
+            <label>Takte:
+              <input type="number" id="scoreBars" min="1" placeholder="alle">
+            </label>
+          </section>
+
+          <section id="omrControls">
+            <label>Takte: <input type="number" id="omrBars" value="4" min="1" max="200"></label>
+            <span class="hint">Vom OMR erkannte Taktzahl – Ändern begrenzt den Inhalt neu</span>
+          </section>
+
+          <section id="shiftControls">
+            <label>Versatz:
+              <select id="shift"></select>
+            </label>
+            <span id="shiftHint" class="hint"></span>
+          </section>
+
+          <section id="pageControls">
+            <p id="pageHint" class="page-hint"></p>
+            <label>Inhalt verteilen auf:
+              <select id="pages"></select>
+              <span id="pagesLabel">Seite(n)</span>
+            </label>
+          </section>
+
+          <section id="applyControls">
+            <button id="applyBtn" type="button">Aktualisieren</button>
+          </section>
+        </section>
+
+        <section class="card">
+          <h2 class="card-title">Wiedergabe &amp; Export</h2>
+          <section id="playControls">
+            <button id="playBtn" type="button">▶ Abspielen</button>
+            <button id="printBtn" type="button">💾 Als PDF speichern</button>
+            <label>Tempo: <input type="number" id="bpm" value="120" min="20" max="300"> BPM</label>
+          </section>
+        </section>
+      </div>
+
+      <div class="col-result">
+        <!-- Layout A „Karten": Titel kompakt über der Vorschau; die linke
+             Karten-Spalte beginnt bündig an der oberen Seite -->
+        <div class="page-title">
+          <h1>Veeh-Harfe Vorlagen-Generator</h1>
+          <p class="tagline">Datei hochladen → analysieren → Veeh-Blatt</p>
+        </div>
+        <section id="preview" aria-label="Notenblatt-Vorschau"></section>
+        <!-- Statusmeldungen (Ergebnis/Busy) UNTER der Vorschau: eingeblendete
+             Meldungen ändern die Höhe der linken Kartenspalte nicht, deren
+             unteres Ende bleibt trotzdem bündig mit dem Ende dieser Spalte. -->
+        <section class="card">
+          <h2 class="card-title">Ergebnis</h2>
+          <p id="info" class="info" role="status"></p>
+          <div id="busy" class="busy" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="busyText"></span>
+            <span class="progressbar" aria-hidden="true"><span class="progressbar-fill"></span></span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Mini-Editor: Dialog zum Korrigieren einer Note (Klick in der Vorschau) -->
+  <div id="noteDialog" class="dialog-backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="noteDialogTitle">
+      <h3 id="noteDialogTitle">Note bearbeiten</h3>
+      <p id="noteDialogSub" class="dialog-sub"></p>
+      <label>Tonhöhe
+        <input id="noteNameInput" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Länge in Schlägen (z. B. 1, 1/2, 3/4)
+        <input id="noteBeatsInput" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="noteDialogError" class="dialog-error" hidden></p>
+      <div class="dialog-actions">
+        <button id="noteCancelBtn" type="button" class="ghost">Abbrechen</button>
+        <button id="noteSaveBtn" type="button">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PDF-Export-Bibliothek (einzige Vendor-Datei, keine weiteren Abhängigkeiten) -->
+  <script src="js/vendor/jspdf.umd.min.js"></script>
+  <script type="module" src="js/app.js?v=44"></script>
+</body>
+</html>

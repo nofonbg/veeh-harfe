@@ -1,0 +1,619 @@
+/* Layout „Karten“ (Vorschlag A): Jede Gruppe links als eigene weiße Karte,
+   rechts die Blatt-Vorschau. Akzentfarbe blau, verspielte Gruppen mit
+   farbigem Strich vor der Überschrift. */
+:root {
+  --ink: #22252a;
+  --muted: #7c828c;
+  /* Blau = UI-Akzent. Rot ist reserviert für Fehlermeldungen,
+     Notenverbindungslinie und Kalibrierlinie (SVG, siehe veeh.js). */
+  --accent: #2c60c1;
+  --line: #e6e8ec;
+  --bg: #f4f5f7;
+  --card: #ffffff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.page-title {
+  /* Layout A „Karten": kompakter Titel über der Vorschau (rechte Spalte).
+     Die linke Karten-Spalte beginnt bündig an der oberen Seite – kein
+     Seitenkopf über dem ganzen Layout. */
+  padding: 1.2rem 0 1rem;
+}
+
+.page-title h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  letter-spacing: -.01em;
+}
+
+.tagline {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+}
+
+/* Das hidden-Attribut darf nie von Author-Regeln (z. B. display:flex auf
+   #midiControls) überstimmt werden – sonst wären leere Bedienelemente sichtbar. */
+[hidden] { display: none !important; }
+
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 2rem 3rem;
+}
+
+/* Querformat-Monitore: zwei Spalten – links die Karten-Stapel, rechts die
+   Blatt-Vorschau. Schmal (Smartphone u. ä.): eine Spalte.
+   main ist auf genau die Zwei-Spalten-Breite begrenzt (400 + 24 + 860 +
+   64 Rand): auf breiten Screens wächst nicht der Spalt zwischen linker
+   Spalte und Vorschau, sondern bleibt der Außenrand rund um main. */
+@media (min-width: 1100px) {
+  main { max-width: 1348px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 400px minmax(0, 860px);
+    gap: 0 24px;
+    /* stretch: beide Spalten gleich hoch – die linke füllt sich über die
+       wachsende Datei-Box bis zum unteren Ende der rechten Spalte */
+    align-items: stretch;
+  }
+}
+
+/* ---------- Karten ---------- */
+/* Obere Kante der linken Kartenspalte bündig mit der Überschrift rechts
+   (.page-title padding-top) – gemeinsame Oberkante beider Spalten.
+   Flex-Spalte: die Datei-Karte wächst über die Datei-Box mit, bis das
+   untere Ende bündig mit dem Ende der rechten Spalte abschließt – auch
+   wenn dort Statusmeldungen eingeblendet werden. */
+.col-input {
+  padding-top: 1.2rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.col-input .card:last-child { margin-bottom: 0; }
+
+.col-input .card:first-child {
+  display: flex;
+  flex-direction: column;
+  /* Wachstkarte: füllt den Rest der Spalte, damit das untere Ende der
+     linken Spalte bündig mit dem Ende der rechten Spalte abschließt */
+  flex-grow: 1;
+}
+
+.col-input .card:first-child #dropzone {
+  flex: 1;
+  max-height: 560px; /* Begrenzung für sehr hohe Vorschauen (Mehr-Seiten) */
+}
+
+.card {
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 2px 6px rgba(16, 24, 40, .07);
+  padding: 18px 20px 20px;
+  margin-bottom: 18px;
+}
+
+.card-title {
+  margin: 0 0 14px;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-title::before {
+  content: "";
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  flex: none;
+}
+
+/* Gruppen innerhalb einer Karte (Optionen): Zeilen, durch feine Trennlinie
+   getrennt; erste Zeile bündig unter der Karten-Überschrift. */
+.col-input .card > section {
+  display: flex;
+  gap: 10px 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: .6rem 0;
+}
+
+.col-input .card > section:first-of-type { padding-top: 0; }
+
+.col-input .card > section + section { border-top: 1px solid #f0f1f4; }
+
+.col-input .card label { font-size: .95rem; }
+
+/* Stimmen-Gruppe in der Stimmen-/Takt-Sektion: Überschrift „Stimmen für
+   linke und rechte Hand" mit 1./2. Stimme darunter (untereinander, volle
+   Breite – der Rest der Zeile bleibt für Ab Takt/Takte/Knopf). */
+.voice-group {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.voice-group-title { font-weight: 600; }
+
+/* ---------- Formularelemente ---------- */
+select, input[type=number] {
+  font: inherit;
+  padding: .38rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+
+input[type=number] { width: 4.6rem; }
+
+#applyBtn, #playBtn, #printBtn {
+  font: inherit;
+  padding: .5rem 1.05rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+}
+
+#applyBtn:hover, #playBtn:hover, #printBtn:hover {
+  border-color: var(--accent);
+}
+
+/* Primäraktionen rot hervorgehoben (Aktualisieren / Abspielen) */
+#applyBtn, #playBtn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+#playBtn { min-width: 8rem; }
+
+/* ---------- Datei-Box ---------- */
+#dropzone {
+  position: relative;
+  border: 2px dashed var(--line);
+  border-radius: 10px;
+  background: #fcfcfd;
+  padding: 1.6rem 1.2rem;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+  /* Inhalt vertikal zentriert – die Box wächst nach oben/unten gleichmäßig */
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+#dropzone.over {
+  border-color: var(--accent);
+  background: #f1f5fc;
+}
+
+/* Laufende Ameisen: animierte Strichlinien um die Datei-Box, solange keine
+   eigene Datei geladen ist (Beispiel/Platzblatt zählen als „nicht geladen").
+   SVG-Rechteck folgt den abgerundeten Ecken; die statische Border wird
+   währenddessen ausgeblendet (doppelte Linien wären). */
+#dropzone .ants {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#dropzone .ants rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: 9px;
+  fill: none;
+  stroke: #aaa;
+  stroke-width: 2;
+  stroke-dasharray: 10 7;
+}
+
+#dropzone.ants-on { border-color: transparent; }
+#dropzone.ants-on .ants { display: block; }
+#dropzone.ants-on .ants rect { animation: ants-march .8s linear infinite; }
+#dropzone.over .ants rect { stroke: var(--accent); }
+
+@keyframes ants-march { to { stroke-dashoffset: -34; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #dropzone.ants-on .ants rect { animation: none; }
+}
+
+#dropzone .hint {
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+/* Unterstützte Formate: direkt konvertierbare Typen als eine Zeile
+   (Komma-getrennt), Bild/PDF separat mit OMR-Zusatz */
+#dropzone .formats {
+  text-align: left;
+}
+
+#dropzone .formats-title {
+  margin: 0 0 .25rem;
+}
+
+#dropzone .formats p {
+  margin: .15rem 0;
+  line-height: 1.4;
+}
+
+/* ---------- Ergebnis / Busy ---------- */
+.info {
+  min-height: 1.4rem;
+  margin: 0;
+  color: #444;
+  font-size: .95rem;
+}
+
+/* Fehlermeldungen: weiße Schrift auf rotem Grund (gut sichtbar, eindeutig
+   als Fehler gekennzeichnet) */
+.info.error {
+  color: #fff;
+  background: rgb(204, 0, 0);
+  font-weight: 600;
+  padding: .45rem .7rem;
+  border-radius: 4px;
+}
+
+/* Busy-Zustand (OMR, PDF-Export): Spinner + Fortschrittsbalken + Wartecursor.
+   Animationen laufen pure CSS (Compositor-Thread, kein JS pro Frame);
+   während busy läuft nur ein einziger 1-Hz-Timer (Sekunden-Zähler). */
+body.busy { cursor: progress; }
+body.busy button, body.busy a, body.busy input, body.busy select,
+body.busy label, body.busy #dropzone { cursor: wait; }
+
+/* Busy-Anzeige in ERGEBNIS: über die ID selektieren, NICHT generisch .busy –
+   dieselbe Klasse hängt auch an <body class="busy"> (Wartecursor), und
+   body{display:flex} würde das gesamte Seitenlayout zerlegen. */
+#busy {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin: .6rem 0 0;
+  font-size: .95rem;
+  color: #444;
+}
+
+#busy[hidden] { display: none; }
+
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .9s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.progressbar {
+  flex: 1;
+  max-width: 340px;
+  height: 5px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.progressbar-fill {
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  animation: slide 1.3s ease-in-out infinite;
+}
+
+@keyframes slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(340%); }
+}
+
+/* Vorschau während OMR: Platzblatt („Vorschau") + Overlay mit Spinner –
+   die Originaldatei wird bewusst nicht gezeigt (Urheberrecht) */
+.busy-preview { position: relative; }
+
+.busy-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .8rem;
+  background: rgba(244, 245, 247, .35);
+}
+
+.busy-overlay .spinner { width: 34px; height: 34px; border-width: 4px; }
+.busy-overlay p { margin: 0; color: #444; font-weight: 600; }
+
+/* ---------- Vorschau (Blatt-Inhalt unverändert) ---------- */
+#preview {
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .1);
+  overflow: auto;
+  max-width: 860px; /* Breite an das Hochformat-Blatt angleichen, zentriert */
+  margin: 0 auto;
+  /* Gleich breiter weißer Rand ringsum: der graue Seitenrahmen sitzt mit
+     20 px Luft auf allen vier Seiten in der Karte (Inhaltsbreite 820 px =
+     exakt die SVG-Breite, seitlich bleibt keine Restluft mehr). */
+  padding: 20px;
+}
+
+#preview svg {
+  display: block;
+  width: 100%;      /* Vorschau passt sich der Bildschirmbreite an */
+  height: auto;
+  max-width: 820px; /* Hochformat-Blatt: Breite begrenzen und zentrieren */
+  margin: 0 auto;
+  /* Grauer Rand um die eigentliche Seitengröße des Blattes */
+  border: 1px solid #c3c8cf;
+}
+
+/* Ergebnis-Karte (Statusmeldungen) unter der Vorschau: eigener Abstand
+   über der Karte, unten bündig mit dem Spaltenende. */
+.col-result > .card {
+  margin: 18px 0 0;
+}
+
+.placeholder {
+  padding: 2rem;
+  color: #777;
+  text-align: center;
+}
+
+/* Fehlermeldung im Platzblatt: bleibt rot (Rot = Fehler/Warnfarbe) */
+.placeholder.error { color: rgb(204, 0, 0); }
+
+/* Platzhalter-Blatt, solange kein Ergebnis vorliegt: hochformatige leere
+   Blattseite (Kalibrierlinie + Saiten-Labels) mit diagonalem Wasserzeichen. */
+.preview-empty { position: relative; }
+
+.preview-empty .watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-22deg);
+  color: #e4e4e4;
+  font-size: clamp(2.6rem, 6vw, 5rem);
+  font-weight: 700;
+  letter-spacing: .12em;
+  user-select: none;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- Quellvorschau (Bild/PDF) ---------- */
+.source-preview {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem;
+  text-align: center;
+}
+
+.source-preview img {
+  max-width: 100%;
+  height: auto;
+}
+
+.source-preview object {
+  width: 100%;
+  height: 70vh;
+  min-height: 400px;
+  border: none;
+}
+
+.source-preview .hint { margin: .5rem 0 0; color: #777; }
+
+/* ---------- Seiten-Auswahl / Seitenverteilung ---------- */
+.page-select { text-align: left; }
+.page-select p { margin: .4rem 0; }
+.pgsel-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .8rem;
+  margin: .6rem 0;
+}
+.pgsel-list label {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: .3rem .6rem;
+  cursor: pointer;
+  user-select: none;
+}
+.pgsel-list label:has(input:checked) { border-color: var(--accent); background: #eef3fc; }
+
+/* Seiten-Verteilung: separat hervorgehobener Hinweis (ganze Zeile) */
+#pageControls .page-hint {
+  flex: 1 0 100%;
+  margin: 0 0 .4rem;
+  padding: .5rem .8rem;
+  background: #fff3cd;
+  border-left: 4px solid #e0a800;
+  border-radius: 4px;
+  font-weight: 600;
+  color: #664d03;
+}
+
+.page-hint:empty { display: none; }
+
+/* ---------- Blätter + Abspiel-Highlight ---------- */
+#preview .page {
+  margin-bottom: 1.2rem;
+  border-bottom: 2px dashed var(--line);
+  padding-bottom: 1.2rem;
+}
+
+/* Letzte Seite: Trenner + Unterabstand entfallen – der graue Rahmen sitzt
+   mit gleich breitem weißem Rand (padding von #preview) in der Karte. */
+#preview .page:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+
+/* Abspiel-Highlight: aktuell klingende Note */
+#preview g.note.playing > circle:first-child {
+  stroke: var(--accent);
+  stroke-width: 3.5;
+}
+
+#preview g.note.playing > circle:last-of-type {
+  fill: var(--accent);
+}
+
+/* ---------- Mini-Editor: Hover-Info + Korrektur-Dialog ---------- */
+#preview g.note { cursor: pointer; }
+
+.note-tip {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  background: #222a38;
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: .9rem;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .3);
+}
+
+.note-tip[hidden] { display: none; }
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(20, 30, 55, .45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-backdrop[hidden] { display: none; }
+
+.dialog {
+  background: #fff;
+  border-radius: 10px;
+  padding: 20px 22px;
+  width: min(92vw, 380px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog h3 { margin: 0; font-size: 1.1rem; }
+.dialog-sub { margin: 0; color: #55607a; font-size: .9rem; }
+
+.dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: .95rem;
+}
+
+.dialog input {
+  padding: 8px 10px;
+  border: 1px solid #c8d2e4;
+  border-radius: 6px;
+  font-size: 1rem;
+}
+
+.dialog input:focus {
+  outline: 2px solid var(--accent);
+  border-color: var(--accent);
+}
+
+/* Rot bleibt Warnfarbe – hier ausschließlich für Eingabefehler */
+.dialog-error {
+  margin: 0;
+  color: #fff;
+  background: rgb(204, 0, 0);
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: .9rem;
+}
+
+.dialog-error[hidden] { display: none; }
+
+.dialog-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.dialog-actions button {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: .95rem;
+}
+
+.dialog-actions button.ghost {
+  background: #fff;
+  color: var(--accent);
+}
+
+/* ---------- Responsive: kleine Ausgabegeräte ---------- */
+@media (max-width: 720px) {
+  .page-title { padding: .9rem 0 .6rem; }
+  .page-title h1 { font-size: 1.2rem; }
+  .col-input { padding-top: .9rem; }
+  main { padding: 0 1rem 2rem; }
+  .card { padding: 14px 14px 16px; margin-bottom: 14px; }
+  #dropzone { padding: 1.2rem .8rem; }
+  .col-input .card > section {
+    flex-direction: column;
+    align-items: stretch;
+    gap: .6rem;
+  }
+  .col-input .card label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .5rem;
+  }
+  #applyBtn, #playBtn { width: 100%; }
+  .info { font-size: .9rem; }
+}
+
+@media (max-width: 400px) {
+  .page-title h1 { font-size: 1.05rem; }
+  .tagline { font-size: .85rem; }
+}
+
+/* Reduzierte Bewegung: Balken statisch, Spinner deutlich langsamer */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+  .progressbar-fill { animation: none; width: 100%; opacity: .55; }
+}

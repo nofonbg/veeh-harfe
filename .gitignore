@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# MuseScore-Backups (Redundanz zur .mscz)
+.mscbackup/
+
+# Quellenmaterial (Scans, PDFs, Original-MIDI/mscz) – nicht versionieren
+Quellen/
+
+# Python
+__pycache__/
+*.pyc
+
+# OMR-Werkzeuge: Audiveris-App (162 MB) und Build-Artefakte sind lokal,
+# die Helper-Quelle gehört aber zum Projekt
+tools/*
+!tools/OmrHelper.java
+!tools/start-omr-helper.sh
+!tools/start-omr-helper.bat
+!tools/README.md
