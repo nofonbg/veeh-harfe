@@ -34,6 +34,13 @@
             <label>Harfentyp:
               <select id="harp"></select>
             </label>
+            <label id="paperGroup">Papierformat:
+              <select id="paper">
+                <option value="a4">DIN A4</option>
+                <option value="a3">DIN A3</option>
+              </select>
+            </label>
+            <span id="paperHint" class="hint"></span>
           </section>
 
           <section id="midiControls">
@@ -150,6 +157,6 @@
 
   <!-- PDF-Export-Bibliothek (einzige Vendor-Datei, keine weiteren Abhängigkeiten) -->
   <script src="js/vendor/jspdf.umd.min.js"></script>
-  <script type="module" src="js/app.js?v=44"></script>
+  <script type="module" src="js/app.js?v=45"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
  * Fehlern bleibt das vorherige Blatt stehen.
  */
 
-import { generateVeehSvg, splitMelody, shortLabel } from './veeh.js?v=43';
+import { generateVeehSvg, splitMelody, shortLabel } from './veeh.js?v=44';
 import {
   midiToMelody, parseOnsets, channelInfo, midiNoteName,
 } from './midi.js';
@@ -17,9 +17,9 @@ import { abcToMelody } from './abc.js';
 import { lilypondToMelody } from './lilypond.js';
 import { analyzePixels } from './omr.js';
 import { createPlayer } from './player.js';
-import { HARP_PROFILES, DEFAULT_PROFILE } from './harp.js?v=44';
+import { HARP_PROFILES, DEFAULT_PROFILE, paperOptions, withPaperSize } from './harp.js?v=45';
 import { detectKind } from './filekind.js';
-import { buildPrintHtml } from './print.js';
+import { buildPrintHtml } from './print.js?v=45';
 
 // Lokaler OMR-Helfer (tools/start-omr-helper.sh); optional – ohne ihn
 // greift die Browser-Minimalerkennung für Bilder.
@@ -56,14 +56,48 @@ const state = {
   omrSourceLabel: '',
   shiftOverride: null, // manuelle Versatz-Wahl (Halbtöne); null = automatisch bester
   profile: DEFAULT_PROFILE, // Harfen-Profile: Saitenumfang + Layout (hoch/quer)
+  paperSize: 'a4', // Papierformat-Wahl (a4/a3); Solo 37 erzwingt a3
   lastGood: null, // letztes gutes Blatt (Melodie+Info) – kommt bei fehl-
     // geschlagener OMR zurück, damit nicht das Platzblatt steht
   sourceIsDemo: false, // aktuelles Blatt stammt aus dem eingebauten Beispiel
     // statt aus einer eigenen Datei (Datei-Box behält dann die Ameisen)
 };
 
-/** Aktives Harfen-Profile (Saiten, dx, Umfang, Seitenformat). */
-const currentProfile = () => HARP_PROFILES[state.profile];
+/** Aktives Harfen-Profile inkl. gewähltem Papierformat: dx ist auf die
+ *  Seitenbreite umgerechnet (physikalisch exakter Maßstab auf jedem Format;
+ *  die Auswahl wird gegen die zulässigen Formate des Profils abgesichert –
+ *  Solo 37 passt nur auf A3). */
+const currentProfile = () => {
+  const p = HARP_PROFILES[state.profile];
+  const size = paperOptions(p).includes(state.paperSize)
+    ? state.paperSize : p.pageSize;
+  return withPaperSize(p, size);
+};
+
+/** Papierformat-Wahl zum aktiven Profil: A4/A3-Dropdown. Passt nur EIN
+ *  Format (Solo 37: 414 mm Saitenraum ⇒ nur A3 quer), ist die Wahl
+ *  deaktiviert und ein Hinweis erklärt den Zwang; sonst bleibt A4 default
+ *  (nicht jeder Nutzer hat einen A3-Drucker), A3 ist wählbar. */
+function syncPaperUI() {
+  const p = HARP_PROFILES[state.profile];
+  const allowed = paperOptions(p);
+  const active = allowed.includes(state.paperSize) ? state.paperSize : p.pageSize;
+  const sel = $('#paper');
+  sel.innerHTML = '';
+  for (const size of ['a4', 'a3']) {
+    const opt = document.createElement('option');
+    opt.value = size;
+    opt.textContent = `DIN ${size.toUpperCase()}`;
+    opt.disabled = !allowed.includes(size);
+    if (size === active) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  sel.disabled = allowed.length === 1;
+  $('#paperHint').textContent = allowed.length === 1
+    ? `${p.name}: ${Math.round((p.strings - 1) * p.printStringMm)} mm Saitenraum `
+      + '⇒ nur DIN A3 möglich'
+    : '';
+}
 
 /** Lokalen OMR-Helfer anfragen. Ergebnis: {up, pages};
  *  up=false = Helper nicht erreichbar (dann greift der Browser-Fallback),
@@ -401,10 +435,11 @@ async function convertSource(file) {
 
 const DY_FULL = 30; // px pro Schlag ohne Kompression
 
-/** Seiten-Maße je Harfen-Profile: SVG-Seitenhöhe (DIN A4 bei Breite 1100:
- *  hoch 1557 / quer 778 Einheiten) + Kapazität einer unkomprimierten Seite
- *  (Kopf 180 + Fuß 160; Minimal-Kopf der App). Die große Harfe druckt im
- *  Querformat. */
+/** Seiten-Maße je Harfen-Profile: SVG-Seitenhöhe (DIN A4/A3 bei Breite
+ *  1100: hoch 1556 / quer 778 Einheiten – beide Formate haben dasselbe
+ *  Seitenverhältnis) + Kapazität einer unkomprimierten Seite (Kopf 180 +
+ *  Fuß 160; Minimal-Kopf der App). Standard 25 (276 mm Saitenraum) und
+ *  Solo 37 (414 mm) drucken im Querformat, Basis 18 im Hochformat. */
 function pageMetrics(profile) {
   const pageH = profile.pageHeight;
   return { pageH, beatsPerPage: Math.max(1, Math.floor((pageH - 340) / DY_FULL)) };
@@ -675,7 +710,7 @@ function render() {
   }
   hint.textContent = compressed
     ? (pages === 1
-      ? 'Notenabstand für DIN A4 verkleinert – soll der Inhalt auf mehrere Seiten verteilt werden?'
+      ? 'Notenabstand für das Seitenformat verkleinert – soll der Inhalt auf mehrere Seiten verteilt werden?'
       : `${pages} Seiten aktiv (≈${Math.round(totalBeats / pages)} Schläge pro Seite, normaler Notenabstand).`)
     : 'Inhalt passt vollständig auf eine Seite – keine Seitenteilung nötig.';
 
@@ -702,8 +737,8 @@ function render() {
 /**
  * PDF-Export: direkt als .pdf-Datei speichern (kein Druckdialog).
  * WYSIWYG: Der Export nimmt genau die SVG-Seiten der App-Anzeige
- * (DIN A4 oder A3 – hoch/quer gemäß Harfen-Profile, Seitenzahl = Auswahl im
- * UI) und bettet sie bei 300 dpi ein.
+ * (DIN A4 oder A3 – hoch/quer gemäß Profil + gewähltem Papierformat,
+ * Seitenzahl = Auswahl im UI) und bettet sie bei 300 dpi ein.
  * Fallback (Lib nicht geladen o. ä.): altes Druckfenster mit window.print().
  */
 async function saveSheetPdf() {
@@ -724,9 +759,10 @@ async function saveSheetPdf() {
       + 'genau wie in der App angezeigt (300 dpi). Drucken mit „Tatsächliche Größe".');
   } catch (err) {
     setInfo(`PDF-Export fehlgeschlagen (${err.message}) – Druckfenster als Fallback.`
-      + (profile.id === 'standard25' ? ''
-        : ` ACHTUNG: Der Fallback-Druck ist nur für Standard 25 maßhaltig`
-          + ` (A4 quer), nicht für ${profile.name}.`), true);
+      + (profile.id === 'standard25' && profile.pageSize === 'a4' ? ''
+        : ` ACHTUNG: Der Fallback-Druck ist nur für Standard 25 auf DIN A4`
+          + ` maßhaltig (A4 quer), nicht für ${profile.name}`
+          + (profile.pageSize === 'a3' ? ' auf A3' : '') + '.'), true);
     printSheetsDialog({
       title,
       melody: state.melody, pages,
@@ -1248,9 +1284,10 @@ function init() {
   });
   $('#printBtn').addEventListener('click', saveSheetPdf);
 
-  // Harfen-Auswahl: drei mögliche Veeh-Harfen. Beim Wechsel wird der
-  // Tonumfang neu angesetzt – erkannte Noten werden automatisch angepasst
-  // (Basis 18 gemessen; Solo 37 ist Platzhalter, Maß folgt nach Messung).
+  // Harfen-Auswahl: drei mögliche Veeh-Harfen (Saitenabstand 11,5 mm bei
+  // allen drei). Beim Wechsel wird der Tonumfang neu angesetzt –
+  // erkannte Noten werden automatisch angepasst – und das Papierformat auf
+  // das Default-Format des Profils zurückgesetzt (A4, sonst A3).
   const harpSel = $('#harp');
   for (const p of Object.values(HARP_PROFILES)) {
     const opt = document.createElement('option');
@@ -1262,6 +1299,8 @@ function init() {
   harpSel.addEventListener('change', () => {
     state.profile = harpSel.value;
     state.shiftOverride = null; // manuelle Versatz-Wahl galt für den alten Umfang
+    state.paperSize = HARP_PROFILES[state.profile].pageSize; // Default-Format
+    syncPaperUI();
     player.stop();
     setHighlight(null);
     if (state.melody) {
@@ -1287,6 +1326,15 @@ function init() {
     }
     setPreview(''); // Platzhalter-Blatt mit neuem Profil neu zeichnen
   });
+
+  // Papierformat-Wahl (A4/A3): ändert nur Geometrie/Maßstab des Blatts
+  // (dx-Umrechnung auf die Seitenbreite) – die Noten bleiben unverändert.
+  // Solo 37 erzwingt A3 (Dropdown deaktiviert, siehe syncPaperUI).
+  $('#paper').addEventListener('change', () => {
+    state.paperSize = $('#paper').value;
+    if (state.melody) render(); else setPreview('');
+  });
+  syncPaperUI();
 
   // ABC/LilyPond: Stimmen-Wahl (der gemeinsame Knopf oben sieht scoreConvert)
   const scoreConvert = () => (state.kind === 'lilypond' ? convertLily() : convertAbc());

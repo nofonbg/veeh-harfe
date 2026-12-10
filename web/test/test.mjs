@@ -356,16 +356,16 @@ import {
   PRINT_BEATS_PER_PAGE, printPageCount, buildPrintHtml,
 } from '../js/print.js';
 {
-  if (Math.abs(MM_PER_UNIT * SPAN_UNITS - SPAN_MM) > 1e-9 || Math.abs(SPAN_MM - 199.92) > 1e-9) {
+  if (Math.abs(MM_PER_UNIT * SPAN_UNITS - SPAN_MM) > 1e-9 || Math.abs(SPAN_MM - 276) > 1e-9) {
     console.log('FAIL Druck: Saiten-Spanne', MM_PER_UNIT * SPAN_UNITS); process.exitCode = 1;
-  } else console.log('PASS Druck: 720 Einheiten = 199,9 mm (24 × 8,33 mm)');
+  } else console.log('PASS Druck: 720 Einheiten = 276 mm (24 × 11,5 mm)');
   if (PRINT_SVG.width * MM_PER_UNIT > PRINT_PAGE_MM.w) {
     console.log('FAIL Druck: SVG zu breit für A4 quer'); process.exitCode = 1;
   } else {
     console.log(`PASS Druck: SVG-Breite ${(PRINT_SVG.width * MM_PER_UNIT).toFixed(1)} mm ≤ ${PRINT_PAGE_MM.w} mm`);
   }
-  if (PRINT_BEATS_PER_PAGE !== 19) { console.log('FAIL Druck: Beats/Seite', PRINT_BEATS_PER_PAGE); process.exitCode = 1; }
-  else console.log('PASS Druck: 19 Schläge/Seite unkomprimiert (A4 quer)');
+  if (PRINT_BEATS_PER_PAGE !== 12) { console.log('FAIL Druck: Beats/Seite', PRINT_BEATS_PER_PAGE); process.exitCode = 1; }
+  else console.log('PASS Druck: 12 Schläge/Seite unkomprimiert (A4 quer)');
 
   // Kompakter Kopf: Höhe = top + Schläge×dy + bottomPad (exakt nachvollziehbar)
   const svg = generateVeehSvg('T', 'S',
@@ -378,19 +378,19 @@ import {
   if (svg.includes('>T1<')) { console.log('FAIL Druck: T-Label sichtbar trotz barLabels=false'); process.exitCode = 1; }
   else console.log('PASS Druck: barLabels=false');
 
-  // Dokument: Kalibrierseite + Seiten = ceil(Schläge/19), Akkorde bleiben zusammen
+  // Dokument: Kalibrierseite + Seiten = ceil(Schläge/12), Akkorde bleiben zusammen
   const mel = [];
   for (let i = 0; i < 40; i++) mel.push({ note: ["g'", 'a', 'b', 'h'][i % 4], beats: 1, lyric: '' });
-  if (printPageCount(40, 1) !== 3 || printPageCount(10, 3) !== 3) {
+  if (printPageCount(40, 1) !== 4 || printPageCount(10, 3) !== 3) {
     console.log('FAIL Druck: printPageCount'); process.exitCode = 1;
-  } else console.log('PASS Druck: printPageCount (40→3, Nutzerwahl 3 bleibt)');
+  } else console.log('PASS Druck: printPageCount (40→4, Nutzerwahl 3 bleibt)');
   const doc = buildPrintHtml({ title: 'T', subtitle: 'S', melody: mel, pages: 1 });
   const pages = (doc.match(/class="page/g) || []).length;
-  if (pages !== 4) { console.log('FAIL Druck: Seiten im Dokument', pages); process.exitCode = 1; }
-  else console.log('PASS Druck: Dokument = Kalibrierseite + 3 Blattseiten');
-  if (!doc.includes('100 mm') || !doc.includes('199,9 mm') || !doc.includes('@page { size: A4 landscape')) {
+  if (pages !== 5) { console.log('FAIL Druck: Seiten im Dokument', pages); process.exitCode = 1; }
+  else console.log('PASS Druck: Dokument = Kalibrierseite + 4 Blattseiten');
+  if (!doc.includes('100 mm') || !doc.includes('276,0 mm') || !doc.includes('@page { size: A4 landscape')) {
     console.log('FAIL Druck: Kalibrier-/Format-Inhalt fehlt'); process.exitCode = 1;
-  } else console.log('PASS Druck: Lineal 100 mm + Spanne 199,9 mm + A4 quer');
+  } else console.log('PASS Druck: Lineal 100 mm + Spanne 276 mm + A4 quer');
 }
 
 // 8b) WYSIWYG-PDF-Export (jsPDF, ohne Druckdialog): A4 hoch, 1 Seite pro Anzeige-Seite
@@ -968,8 +968,11 @@ import { lilypondToMelody } from '../js/lilypond.js';
   if (ok) console.log('PASS LilyPond: Titel aus \\header + Fehlerfälle (leer / unbekannte Stimme)');
 }
 
-// 12) Harfen-Profile: drei Saitensätze, Umfang-Filter, Solo-37 quer (A3)
-import { HARP_PROFILES, DEFAULT_PROFILE } from '../js/harp.js';
+// 12) Harfen-Profile: drei Saitensätze, Umfang-Filter, 11,5 mm,
+//     Papierformat-Wahl (Solo 37: A3 quer erzwungen)
+import {
+  HARP_PROFILES, DEFAULT_PROFILE, paperOptions, withPaperSize, pageWidthMm,
+} from '../js/harp.js';
 {
   let ok = true;
   const std = HARP_PROFILES.standard25;
@@ -980,33 +983,73 @@ import { HARP_PROFILES, DEFAULT_PROFILE } from '../js/harp.js';
   if (JSON.stringify(std.noteToString) !== JSON.stringify(NOTE_TO_STRING_25)) {
     console.log('FAIL Profile: standard25 noteToString ≠ NOTE_TO_STRING_25'); ok = false;
   }
+  // 11,5 mm ⇒ 276 mm Saitenraum ⇒ A4 QUER (Hochformat 210 mm zu eng)
   if (std.stringNames.length !== 25 || std.min !== 55 || std.max !== 79
-    || std.pageHeight !== 1556 || std.orientation !== 'portrait') {
-    console.log('FAIL Profile: standard25 Geometrie', std.stringNames.length, std.min, std.max, std.pageHeight); ok = false;
+    || std.pageHeight !== 778 || std.orientation !== 'landscape'
+    || std.printStringMm !== 11.5) {
+    console.log('FAIL Profile: standard25 Geometrie', std.stringNames.length, std.min, std.max, std.pageHeight, std.orientation, std.printStringMm); ok = false;
   }
-  if (!ok) console.log('FAIL Profile: Standard 25'); else console.log('PASS Profile: Standard 25 = NOTE_TO_STRING_25 (25 Saiten, 55–79, A4 hoch)');
+  // dx: 11,5 mm bei 1100 E ↔ 297 mm (A4 quer)
+  if (Math.abs(std.dx - 11.5 * 1100 / 297) > 1e-9) {
+    console.log('FAIL Profile: standard25 dx', std.dx); ok = false;
+  }
+  if (!ok) console.log('FAIL Profile: Standard 25'); else console.log('PASS Profile: Standard 25 = NOTE_TO_STRING_25 (25 Saiten, 55–79, 11,5 mm, A4 quer)');
 
-  // Basis 18 (h–e″): eigene Messung (Saite 1→18 = 195 mm), kein Platzhalter.
-  // Solo 37 (G–g″): bleibt Platzhalter-Profil mit Herstellermaß 11,5 mm.
+  // Basis 18 (h–e″): 11,5 mm; eigene Messung 195 mm/17 bestätigt
+  // (17 × 11,5 = 195,5 mm innerhalb der Messgenauigkeit). A4 hoch.
   if (basis.strings !== 18 || basis.min !== 59 || basis.max !== 76
-    || basis.placeholder || basis.pageHeight !== 1556) {
+    || basis.placeholder || basis.pageHeight !== 1556
+    || basis.orientation !== 'portrait' || basis.printStringMm !== 11.5) {
     console.log('FAIL Profile: Basis 18', basis.strings, basis.min, basis.max, basis.pageHeight); ok = false;
   }
-  // Exakte Maße: 17 Abstände × 195/17 = 195 mm; dx = (195/17)·1100/210
-  if (Math.abs(basis.printStringMm * 17 - 195) > 1e-9
-    || Math.abs(basis.dx - (195 / 17) * (1100 / 210)) > 5e-4) {
+  // Exakte Maße: dx = 11,5 × 1100/210; physikalisch dx × 210/1100 = 11,5 mm
+  if (Math.abs(basis.dx - 11.5 * (1100 / 210)) > 1e-9
+    || Math.abs(basis.dx * 210 / 1100 - 11.5) > 1e-9) {
     console.log('FAIL Profile: Basis 18 Maße', basis.printStringMm, basis.dx); ok = false;
   }
+  // Solo 37 (G–g″): 414 mm Saitenraum ⇒ nur A3 quer (erzwungen)
   if (solo.strings !== 37 || solo.min !== 43 || solo.max !== 79
-    || !solo.placeholder || solo.orientation !== 'landscape'
-    || solo.pageSize !== 'a3' || solo.pageHeight !== 778) {
+    || solo.orientation !== 'landscape' || solo.pageSize !== 'a3'
+    || solo.pageHeight !== 778 || solo.printStringMm !== 11.5) {
     console.log('FAIL Profile: Solo 37', solo.strings, solo.min, solo.max, solo.orientation, solo.pageSize, solo.pageHeight); ok = false;
+  }
+  // dx: 11,5 mm bei 1100 E ↔ 420 mm (A3 quer)
+  if (Math.abs(solo.dx - 11.5 * 1100 / 420) > 1e-9) {
+    console.log('FAIL Profile: Solo 37 dx', solo.dx); ok = false;
   }
   if (basis.stringNames[0] !== 'h' || basis.stringNames[17] !== "e''"
     || solo.stringNames[0] !== 'g,' || solo.stringNames[36] !== "g''") {
     console.log('FAIL Profile: Saite-Namen', basis.stringNames[0], basis.stringNames[17], solo.stringNames[0], solo.stringNames[36]); ok = false;
   }
-  if (ok) console.log('PASS Profile: Basis 18 (h–eʼʼ, A4 hoch, gemessen 195 mm/17) + Solo 37 (g,–gʼʼ, A3 quer 778 E) als Platzhalter');
+  if (ok) console.log('PASS Profile: 11,5 mm – Standard 25 (A4 quer), Basis 18 (A4 hoch, Messung bestätigt), Solo 37 (A3 quer)');
+
+  // Papierformat-Wahl: Standard/Basis → A4+A3 (Default A4); Solo → nur A3
+  if (JSON.stringify(paperOptions(std)) !== '["a4","a3"]'
+    || JSON.stringify(paperOptions(basis)) !== '["a4","a3"]'
+    || JSON.stringify(paperOptions(solo)) !== '["a3"]') {
+    console.log('FAIL Profile: paperOptions', JSON.stringify(paperOptions(std)),
+      JSON.stringify(paperOptions(basis)), JSON.stringify(paperOptions(solo))); ok = false;
+  }
+  // withPaperSize: dx skaliert mit der Seitenbreite – physikalischer
+  // Saitenabstand bleibt 11,5 mm; Seitenhöhe (√2-Verhältnis) bleibt gleich
+  const stdA3 = withPaperSize(std, 'a3');
+  const basisA3 = withPaperSize(basis, 'a3');
+  if (stdA3.pageSize !== 'a3' || stdA3.pageHeight !== 778
+    || Math.abs(stdA3.dx - 11.5 * 1100 / 420) > 1e-9
+    || Math.abs(24 * stdA3.dx * 420 / 1100 - 276) > 1e-9) {
+    console.log('FAIL Profile: withPaperSize Standard/A3', stdA3.dx); ok = false;
+  }
+  if (basisA3.pageSize !== 'a3' || basisA3.pageHeight !== 1556
+    || Math.abs(basisA3.dx - 11.5 * 1100 / 297) > 1e-9
+    || Math.abs(17 * basisA3.dx * 297 / 1100 - 195.5) > 1e-9) {
+    console.log('FAIL Profile: withPaperSize Basis/A3', basisA3.dx); ok = false;
+  }
+  // Seitenbreiten-Helper: Quer = lange Kante, Hoch = kurze Kante
+  if (pageWidthMm('a4', 'landscape') !== 297 || pageWidthMm('a3', 'landscape') !== 420
+    || pageWidthMm('a4', 'portrait') !== 210 || pageWidthMm('a3', 'portrait') !== 297) {
+    console.log('FAIL Profile: pageWidthMm'); ok = false;
+  }
+  if (ok) console.log('PASS Profile: Papierformat – paperOptions (Solo: nur A3) + withPaperSize (dx skaliert, 11,5 mm physikalisch exakt)');
 
   // fitPitchesToRange mit eigenem Umfang (Harfen-Wechsel): ein Ton mit 31
   // Halbtönen Spanne passt in keinen 25-HalbtTon-Umfang → im engen Bereich
@@ -1063,5 +1106,5 @@ import { HARP_PROFILES, DEFAULT_PROFILE } from '../js/harp.js';
     console.log('FAIL Profile: planPlayback noteToMidi', JSON.stringify(plan.events)); ok = false;
   } else if (ok) console.log('PASS Profile: planPlayback mit profil-eigener noteToMidi');
 
-  if (ok) console.log('PASS Profile: Harfen-Profile komplett (3 Saitensätze, Umfangs-Filter, A3 quer)');
+  if (ok) console.log('PASS Profile: Harfen-Profile komplett (3 Saitensätze, 11,5 mm, Umfangs-Filter, Papierformat-Wahl)');
 }

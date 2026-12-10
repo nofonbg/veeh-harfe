@@ -39,8 +39,7 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
 - **PDF** (`.pdf`): wie Bild, aber ohne Fallback – ohne Helper erscheint nur
   die Dateivorschau mit Hinweis. Mehrseitige PDFs: Seiten-Auswahl vorher im UI
 - **Audiveris-Installation** (AGPL-3.0): siehe „Lizenzen & Quellen“ unten und
-  `../tools/README.md` – ist sie nicht installiert, funktioniert die App für
-  alle Formate aus Gruppe 1 uneingeschränkt weiter
+  `../tools/README.md` – muss manuell installiert werden
 
 ### Unterstützte Geräte + automatische Layoutanpassung
 - **Harfen-Auswahl** (links unter „Optionen"): die drei gängigen Veeh-Harfen-Typen: 
@@ -49,8 +48,8 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
 	- **Solo 37** (G–gʼʼ, drei Oktaven).
   Basis 18/Solo 37 sind Platzhalter – die Maße sind noch nicht kalibriert.
 - Beim Wechsel des Harfen-Typs passt sich das Blatt automatisch an: eigener
-  Saizensatz, Saiten-Labels, Kalibrierlinie, Druckangabe und Seitenformat.
-  Die **Solo-Harfe druckt im Querformat (A3 quer)**, Standard/Basis auf A4 hoch.
+  Saitensatz, Saiten-Labels, Kalibrierlinie, Druckangabe und Seitenformat.
+  Die **Solo-Harfe druckt im Querformat**, Standard/Basis auf A4 Hochformat.
 - Drucken mit „Tatsächliche Größe / 100 %".
 
 ### Transponieren
@@ -58,7 +57,7 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
   gewählten Harfe gelegt – Transponieren bevorzugt, chromatisch der kleinste 
   nötige Versatz; nicht spielbare Töne werden als Lücken markiert und gemeldet.
 - **Manuell zusätzlich:** „Versatz"-Dropdown mit 11 Halbton-Stufen um den
-  automatisch besten Versatz (bestes Ergebnis immer auswählbar).
+  automatischen Versatz zu überschreiben (bestes Ergebnis immer auswählbar).
 
 ### Umfang nach Takten
 - Taktzahl-Feld (MIDI, MuseScore, OMR/MusicXML): begrenzt den Inhalt auf die
@@ -81,7 +80,7 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
 ### Abspielen
 - ▶/■-Wiedergabe mit freiem **Tempo (BPM)**; die laufende Note wird auf dem
   Blatt farbig markiert. Zupf-Klang über Web Audio API, keine Libraries.
-  Die Wiedergabe folgt dem gewählten Harfen-Profile (Saite = Tonhöhe).
+  Die Wiedergabe folgt dem gewählten Harfen-Profil (Saite = Tonhöhe).
 
 ### Korrekturen (Mini-Editor)
 - Permanent verfügbar: Schwebt der Cursor über einer Note im Blatt, werden

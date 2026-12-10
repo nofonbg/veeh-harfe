@@ -91,7 +91,7 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
     barStartNo = 1, // T-Nummer am Seitenanfang (bei Mehrseiten: erster Takt)
     stringNames = null, // Saite-Liste (Index 0 = Saite 1); null = Standard 25 (g–g'')
     noteToString = null, // Name→Saite-Map zu stringNames; null = NOTE_TO_STRING_25
-    printStringMm = 8.33, // physischer Saite-Abstand (für Kopfzeilen-Druckangabe)
+    printStringMm = 11.5, // physischer Saite-Abstand in mm
     timeOffset = 0, // Zeit-Modus: Onset-Nullpunkt der Seite (Mehrseiten je t)
     repeats = null, // Wiederholungs-Bögen [{start, end, voice?}] (Seiten-Schläge)
   } = opts;

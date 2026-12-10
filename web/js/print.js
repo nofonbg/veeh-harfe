@@ -2,49 +2,48 @@
  * Druck-/PDF-Export (Phase 4): baut ein eigenständiges Druckdokument
  * (Kalibrierseite + Blattseiten) mit EXAKTEM physikalischem Maßstab.
  *
- * Physik: Die 25 Saiten liegen 8,33 mm auseinander (Referenz-Blatt
- * veeh1.ods: 0,706-cm-Raster × 118 % Druck) → Linie Saite 1→25
- * = 24 × 8,33 mm = 199,92 mm. Im SVG sind das 24 × dx = 720 Einheiten,
- * also 1 SVG-Einheit = 199,92/720 mm. Horizontal wird dieser Maßstab
- * erzwungen (Spalten unter den Saiten!), vertikal darf bei Bedarf
- * komprimiert werden (Zeitachse ist frei).
+ * Physik: Die 25 Saiten liegen 11,5 mm auseinander → Linie Saite 1→25 =
+ * 24 × 11,5 mm = 276 mm. Im SVG
+ * sind das 24 × dx = 720 Einheiten, also 1 SVG-Einheit = 276/720 mm.
+ * Horizontal wird dieser Maßstab erzwungen (Spalten unter den Saiten!),
+ * vertikal darf bei Bedarf komprimiert werden (Zeitachse ist frei).
  *
  * Formato: DIN A4 quer (297 × 210 mm), @page margin 0. Der Browser-
  * Druckdialog ("Als PDF speichern") liefert das PDF – keine Bibliothek.
  */
 
-import { generateVeehSvg, splitMelody } from './veeh.js';
+import { generateVeehSvg, splitMelody } from './veeh.js?v=44';
 
 export const STRINGS = 25;
-export const STRING_SPACING_MM = 8.33; // Referenz veeh1.ods (0,706 cm × 118 %)
+export const STRING_SPACING_MM = 11.5; // Saitenabstand in mm
 export const PRINT_DX = 30; // SVG-Einheiten pro Saite im Druck-SVG
-export const SPAN_MM = (STRINGS - 1) * STRING_SPACING_MM; // 199,92
+export const SPAN_MM = (STRINGS - 1) * STRING_SPACING_MM; // 276
 export const SPAN_UNITS = (STRINGS - 1) * PRINT_DX; // 720 Einheiten
-export const MM_PER_UNIT = SPAN_MM / SPAN_UNITS; // 0,27767…
+export const MM_PER_UNIT = SPAN_MM / SPAN_UNITS; // 0,38333…
 
-// Druck-SVG: schmale Ränder, damit die 199,9-mm-Spanne auf A4 quer passt
+// Druck-SVG: schmale Ränder, damit die 276-mm-Spanne auf A4 quer passt
 export const PRINT_SVG = {
   left: 25,
   top: 110,
   dx: PRINT_DX, // explizit: nicht vom veeh.js-Standard (43,65) erben
-  width: 770, // 770 × MM_PER_UNIT ≈ 213,8 mm < 297 mm
+  width: 770, // 770 × MM_PER_UNIT ≈ 295,2 mm < 297 mm
   dyQuarter: 30,
   bottomPad: 70,
   compactHeader: true,
   barLabels: false,
 };
 export const PRINT_PAGE_MM = { w: 297, h: 210 }; // A4 quer
-export const PRINT_FIT_UNITS = Math.round(PRINT_PAGE_MM.h / MM_PER_UNIT); // 756
+export const PRINT_FIT_UNITS = Math.round(PRINT_PAGE_MM.h / MM_PER_UNIT); // 548
 // Ohne Kompression passen so viele Schläge pro Seite (avail/dyQuarter):
 export const PRINT_BEATS_PER_PAGE =
-  Math.floor((PRINT_FIT_UNITS - PRINT_SVG.top - PRINT_SVG.bottomPad) / PRINT_SVG.dyQuarter); // 19
+  Math.floor((PRINT_FIT_UNITS - PRINT_SVG.top - PRINT_SVG.bottomPad) / PRINT_SVG.dyQuarter); // 12
 
 /** Seitenzahl für Druck: Nutzer-Wahl, mindestens die physikalisch nötigen */
 export function printPageCount(totalBeats, userPages = 1) {
   return Math.max(1, userPages || 1, Math.ceil(totalBeats / PRINT_BEATS_PER_PAGE));
 }
 
-/** Kalibrierseite: 100-mm-LINEAL + Saiten-Spanne 199,9 mm (exakte Maße) */
+/** Kalibrierseite: 100-mm-LINEAL + Saiten-Spanne 276 mm (exakte Maße) */
 export function calibrationSvg() {
   const mm = (v) => +(v / MM_PER_UNIT).toFixed(2); // mm → Einheiten
   const x0 = PRINT_SVG.left;
@@ -60,13 +59,13 @@ export function calibrationSvg() {
     s += `<text x="${x}" y="${rulerY + 22}" text-anchor="middle" class="num">${v}</text>`;
   }
   s += `<text x="${x0}" y="${rulerY - 24}" class="small">Lineal: diese Linie ist exakt 100 mm lang (Striche alle 10 mm)</text>`;
-  // Saiten-Spanne 199,9 mm mit Endmarken
+  // Saiten-Spanne 276 mm mit Endmarken
   s += `<line x1="${x0}" y1="${spanY}" x2="${x0 + SPAN_UNITS}" y2="${spanY}" stroke="#c1272d" stroke-width="2"/>`;
   s += `<line x1="${x0}" y1="${spanY - 12}" x2="${x0}" y2="${spanY + 12}" stroke="#c1272d" stroke-width="2"/>`;
   s += `<line x1="${x0 + SPAN_UNITS}" y1="${spanY - 12}" x2="${x0 + SPAN_UNITS}" y2="${spanY + 12}" stroke="#c1272d" stroke-width="2"/>`;
   s += `<text x="${x0}" y="${spanY + 34}" text-anchor="middle" class="num" fill="#c1272d">Saite 1 (g)</text>`;
   s += `<text x="${x0 + SPAN_UNITS}" y="${spanY + 34}" text-anchor="middle" class="num" fill="#c1272d">Saite 25 (gʼʼ)</text>`;
-  s += `<text x="${x0 + SPAN_UNITS / 2}" y="${spanY - 20}" text-anchor="middle" class="small" fill="#c1272d">199,9 mm = Saitenabstand 24 × 8,33 mm – muss exakt auf die Saitenbreite passen</text>`;  // Anleitung
+  s += `<text x="${x0 + SPAN_UNITS / 2}" y="${spanY - 20}" text-anchor="middle" class="small" fill="#c1272d">276,0 mm = Saitenabstand 24 × 11,50 mm – muss exakt auf die Saitenbreite passen</text>`;  // Anleitung
   s += `<text x="${x0}" y="40" class="small">Druck: 100 % / „Tatsächliche Größe“ – NICHT „An Seiten anpassen“ oder „Seitenanpassung“.</text>`;
   s += `<text x="${x0}" y="${spanY + 60}" class="small">Kontrolle mit Lineal: 100-mm-Linie = 100 mm (±1 mm). Weicht sie ab, im Druckdialog die Skalierung anpassen.</text>`;
   s += `<text x="${x0}" y="${spanY + 78}" class="small">Blatt unter die Saiten legen: rote Kalibrierlinie bündig mit Saite 1 (links, tief), Spalten von links nach rechts.</text>`;
