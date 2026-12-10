@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { generateVeehSvg, HAENSCHEN_KLEIN } from '../js/veeh.js';
-import { midiToMelody, fitPitchesToRange } from '../js/midi.js';
+import { midiToMelody, fitPitchesToRange, channelInfo, suggestHands, parseOnsets } from '../js/midi.js';
 
 // 1) Hänschen (gemeinfrei): Struktur-Invarianten des Standard-Kopfs
 const jsSvg = generateVeehSvg('Hänschen klein, ging allein',
@@ -80,6 +80,99 @@ import { NOTE_TO_STRING_25 } from '../js/veeh.js';
 const bad = melody.filter((m) => m.note !== 'PAUSE' && !(m.note in NOTE_TO_STRING_25));
 if (bad.length) { console.log('FAIL MIDI: ungültige Töne', bad.slice(0, 3)); process.exitCode = 1; }
 else console.log('PASS MIDI: alle Töne gültig');
+
+// 3b) MIDI Zwei-Stimmen-Modus (rechte + linke Hand): zwei Kanäle auf
+//     gemeinsamer Zeitachse (t = Onset in Schlägen, voice = 0|1). Eigene
+//     Mini-MIDI mit 2 Kanälen, da die Demo „Hänschen" nur einen Kanal hat.
+{
+  const vlq = (n) => { const b = [n & 127]; n >>= 7; while (n) { b.unshift((n & 127) | 128); n >>= 7; } return Buffer.from(b); };
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
+  const DIV = 480; // Ticks pro Viertel
+  // Kanal 0 (Melodie): Viertel auf Ticks 0/480/960/1440; Kanal 1 (Bass):
+  // Halbe auf Ticks 0/960. Ein Track, beide Kanäle.
+  const ev = [];
+  [[0, 67], [480, 69], [960, 71], [1440, 72]].forEach(([t, p]) => {
+    ev.push([t, Buffer.from([0x90, p, 90])], [t + 480, Buffer.from([0x80, p, 0])]);
+  });
+  [[0, 48], [960, 43]].forEach(([t, p]) => {
+    ev.push([t, Buffer.from([0x91, p, 90])], [t + 960, Buffer.from([0x81, p, 0])]);
+  });
+  ev.sort((a, b) => a[0] - b[0]);
+  let body = Buffer.alloc(0), last = 0;
+  for (const [tt, d] of ev) { body = Buffer.concat([body, vlq(tt - last), d]); last = tt; }
+  body = Buffer.concat([body, vlq(0), Buffer.from([0xFF, 0x2F, 0x00])]);
+  const trk = Buffer.concat([Buffer.from('MTrk'), u32(body.length), body]);
+  const hdr = Buffer.concat([Buffer.from('MThd'), u32(6), u16(1), u16(1), u16(DIV)]);
+  const mb = Buffer.concat([hdr, trk]);
+  const ab2 = mb.buffer.slice(mb.byteOffset, mb.byteOffset + mb.byteLength);
+
+  let ok = true;
+  const fail = (msg) => { console.log('FAIL MIDI Zwei-Stimmen:', msg); ok = false; process.exitCode = 1; };
+
+  // channelInfo: Tonumfang (min/max/avg) pro Kanal
+  const chans = channelInfo(parseOnsets(ab2).ons);
+  if (chans.length !== 2 || chans[0].channel !== 0 || chans[0].notes !== 4
+    || chans[0].min !== 67 || chans[0].max !== 72
+    || chans[1].channel !== 1 || chans[1].notes !== 2 || chans[1].min !== 43 || chans[1].max !== 48) {
+    fail('channelInfo min/max/notes ' + JSON.stringify(chans));
+  } else if (!(chans[0].avg > chans[1].avg)) {
+    fail('channelInfo avg-Reihenfolge');
+  } else {
+    console.log('PASS MIDI: channelInfo liefert Tonumfang je Kanal');
+  }
+
+  // suggestHands: höchste Lage = Melodie, niedrigste = Begleitung
+  const sug = suggestHands(chans);
+  if (sug.melody !== 0 || sug.bass !== 1) fail('suggestHands ' + JSON.stringify(sug));
+  else console.log('PASS MIDI: suggestHands (Melodie=höchste Lage, Begleitung=niedrigste)');
+
+  // Zwei-Stimmen-Modus: Kanal 0 + Kanal 1, 2 Takte 4/4
+  const r = midiToMelody(ab2, { bars: 2, channel: 0, channel2: 1, beatsPerBar: 4 });
+  if (!r.info.twoVoices || r.info.voice !== 0 || r.info.voice2 !== 1) fail('info.twoVoices/voice/voice2');
+  // Zeit-Modus: jeder Eintrag trägt t + voice; Reihenfolge (t, voice)
+  const pairs = r.melody.map((m) => `${m.voice}:${m.t}`);
+  const want = ['0:0', '0:1', '0:2', '0:3', '1:0', '1:2'];
+  if (JSON.stringify([...pairs].sort()) !== JSON.stringify([...want].sort())) {
+    fail('Onset/voice-Paare ' + JSON.stringify(pairs));
+  }
+  let sortedOk = true;
+  for (let i = 1; i < r.melody.length; i++) {
+    const a = r.melody[i - 1], b = r.melody[i];
+    if (b.t < a.t || (b.t === a.t && b.voice < a.voice)) sortedOk = false;
+  }
+  if (!sortedOk) fail('Melodie nicht nach (t, voice) sortiert');
+  // gleichzeitig klingend: bei t=0 beide Stimmen
+  if (!r.melody.some((m) => m.t === 0 && m.voice === 0) || !r.melody.some((m) => m.t === 0 && m.voice === 1)) {
+    fail('t=0 nicht in beiden Stimmen');
+  }
+  // alle Töne gültig (oder PAUSE)
+  const bad2 = r.melody.filter((m) => m.note !== 'PAUSE' && !(m.note in NOTE_TO_STRING_25));
+  if (bad2.length) fail('ungültige Töne ' + JSON.stringify(bad2.slice(0, 3)));
+  if (!(r.info.totalBeats > 0)) fail('totalBeats ' + r.info.totalBeats);
+  if (ok) {
+    console.log(`PASS MIDI Zwei-Stimmen: Zeitachse t+voice, ${r.melody.length} Anschläge, `
+      + `beide Stimmen bei t=0, totalBeats=${r.info.totalBeats}`);
+  }
+
+  // Zwei-Stimmen-Melodie rendert (Nachrichten-Pipeline akzeptiert Zeit-Modus)
+  try {
+    const svg = generateVeehSvg('Zwei-Stimmen-Test', '', r.melody, { dyQuarter: 40 });
+    if (!svg.startsWith('<svg') || !svg.includes('polyline')) fail('SVG-Render Zwei-Stimmen');
+    else console.log('PASS MIDI Zwei-Stimmen: SVG-Render (gemeinsame Zeitachse)');
+  } catch (e) { fail('SVG-Render warf: ' + e.message); }
+
+  // Einzel-Stimme (nur Kanal 0) bleibt kumulativ – kein t-Feld
+  const r1 = midiToMelody(ab2, { bars: 2, channel: 0, beatsPerBar: 4 });
+  if (r1.melody.some((m) => m.t !== undefined && m.t !== null)) fail('Einzel-Stimme trägt t (sollte kumulativ sein)');
+  else if (r1.melody.length !== 4) fail('Einzel-Stimme Anschlag-Zahl ' + r1.melody.length);
+  else console.log('PASS MIDI: Einzel-Stimme bleibt kumulativ (kein t)');
+
+  // channel2 === channel → keine Zwei-Stimmen (eine Stimme)
+  const rs = midiToMelody(ab2, { bars: 2, channel: 0, channel2: 0, beatsPerBar: 4 });
+  if (rs.info.twoVoices) fail('channel2===channel sollte Einzel-Stimme sein');
+  else console.log('PASS MIDI: gleicher Kanal für beide Hände → Einzel-Stimme');
+}
 
 // 4) Player: reine Funktionen (ohne Web Audio)
 import { noteToMidi, midiToFreq, planPlayback } from '../js/player.js';

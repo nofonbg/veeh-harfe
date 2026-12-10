@@ -79,8 +79,14 @@ export function calibrationSvg() {
  * opts: { title, melody, pages }
  */
 export function buildPrintHtml({ title, melody, pages }) {
-  const n = printPageCount(
-    melody.reduce((s, m) => s + m.beats, 0), pages);
+  // Zeit-Modus-aware: Zwei-Stimmen (Einträge mit t) spannen eine
+  // gemeinsame Zeitachse – die Länge ist die Spanne bis zum letzten
+  // Onset+Dauer, nicht die Summe beider Stimmen (die würden sich doppeln).
+  const isTime = melody.some((m) => m.t !== undefined && m.t !== null);
+  const totalBeats = isTime
+    ? melody.reduce((s, m) => Math.max(s, (m.t || 0) + m.beats), 0)
+    : melody.reduce((s, m) => s + m.beats, 0);
+  const n = printPageCount(totalBeats, pages);
   const parts = splitMelody(melody, n);
   let body = `<div class="page cal">` + calibrationSvg() + '</div>';
   for (const part of parts) {

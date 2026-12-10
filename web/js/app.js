@@ -9,8 +9,8 @@
 
 import { generateVeehSvg, splitMelody, shortLabel } from './veeh.js?v=44';
 import {
-  midiToMelody, parseOnsets, channelInfo, midiNoteName,
-} from './midi.js';
+  midiToMelody, parseOnsets, channelInfo, suggestHands, midiNoteName,
+} from './midi.js?v=46';
 import { parseScoreInfo, msczToMelody, readMscx } from './mscz.js';
 import { readMusicXml, musicXmlToMelody, parseMusicXmlInfo, distributeBars } from './musicxml.js';
 import { abcToMelody } from './abc.js';
@@ -19,7 +19,7 @@ import { analyzePixels } from './omr.js';
 import { createPlayer } from './player.js';
 import { HARP_PROFILES, DEFAULT_PROFILE, paperOptions, withPaperSize } from './harp.js?v=45';
 import { detectKind } from './filekind.js';
-import { buildPrintHtml } from './print.js?v=45';
+import { buildPrintHtml } from './print.js?v=46';
 
 // Lokaler OMR-Helfer (tools/start-omr-helper.sh); optional – ohne ihn
 // greift die Browser-Minimalerkennung für Bilder.
@@ -359,6 +359,7 @@ function restoreLastGood(errorMessage) {
     // Kanäle + MIDI-Optionen (Takte/Kanal/Oberstimme/Versatz) kommen zurück
     const { ons, division } = parseOnsets(state.buf);
     updateChannelControls({ channels: channelInfo(ons), division });
+    syncMidiModeUI();
     setupShiftControls(g.info);
   }
   render();
@@ -788,16 +789,39 @@ function printSheetsDialog(opts) {
     + 'Skalierung 100 % / „Tatsächliche Größe“ – zuerst die Kalibrierseite mit dem Lineal prüfen.');
 }
 
+/**
+ * MIDI-Kanal-Wahl: rechte Hand (Melodie) + linke Hand (Begleitung). Beide
+ * Dropdowns führen alle Kanäle mit Note-Anzahl und Tonumfang; vorgewählt ist
+ * der von suggestHands geschätzte Default (höchste Lage = Melodie, niedrigste
+ * = Begleitung). Der Nutzer kann die Wahl danach frei ändern.
+ */
 function updateChannelControls(info) {
-  const chSel = $('#channel');
-  chSel.innerHTML = '';
-  for (const { channel, notes } of info.channels) {
-    const opt = document.createElement('option');
-    opt.value = String(channel);
-    opt.textContent = `Kanal ${channel} (${notes} Töne)`;
-    if (channel === 4) opt.selected = true;
-    chSel.appendChild(opt);
+  const sel1 = $('#midiVoice');
+  const sel2 = $('#midiVoice2');
+  sel1.innerHTML = '';
+  sel2.innerHTML = '<option value="">– (leer lassen)</option>';
+  const sug = suggestHands(info.channels);
+  for (const { channel, notes, min, max } of info.channels) {
+    const label = `Kanal ${channel} (${notes} Töne, ${midiNoteName(min)}–${midiNoteName(max)})`;
+    const opt1 = document.createElement('option');
+    opt1.value = String(channel);
+    opt1.textContent = label;
+    if (channel === sug.melody) opt1.selected = true;
+    sel1.appendChild(opt1);
+    const opt2 = document.createElement('option');
+    opt2.value = String(channel);
+    opt2.textContent = label;
+    if (channel === sug.bass) opt2.selected = true;
+    sel2.appendChild(opt2);
   }
+}
+
+/** Oberstimme (top) = eine Stimme über alle Kanäle → beide Kanal-Wahlen sind
+ *  deaktiviert. Ohne Oberstimme ist der Zwei-Hand-Modus (rechts/links) aktiv. */
+function syncMidiModeUI() {
+  const top = $('#top').checked;
+  $('#midiVoice').disabled = top;
+  $('#midiVoice2').disabled = top;
 }
 
 function convertMidi() {
@@ -809,14 +833,22 @@ function convertMidi() {
     return;
   }
   try {
-    const { melody, info } = midiToMelody(state.buf, {
+    const top = $('#top').checked;
+    const opts = {
       bars: Number($('#bars').value) || 10,
-      channel: Number($('#channel').value),
-      top: $('#top').checked,
+      top,
       beatsPerBar: 4,
       shift: state.shiftOverride,
       min: currentProfile().min, max: currentProfile().max,
-    });
+    };
+    if (!top) {
+      // Rechte Hand = Melodie-Kanal; linke Hand = Begleitungs-Kanal (leer =
+      // nur eine Stimme). Zwei verschiedene Kanäle → Zwei-Stimmen-Modus.
+      opts.channel = Number($('#midiVoice').value);
+      const v2 = $('#midiVoice2').value;
+      opts.channel2 = v2 === '' ? null : Number(v2);
+    }
+    const { melody, info } = midiToMelody(state.buf, opts);
     state.melody = melody;
     state.info = info;
     setupShiftControls(info);
@@ -997,7 +1029,8 @@ async function loadFile(file) {
   $('#scoreVoice').innerHTML = '<option value="" disabled>–</option>';
   $('#scoreVoice2').innerHTML = '<option value="">– (leer lassen)</option>';
   $('#staff').innerHTML = '<option value="" disabled>–</option>';
-  $('#channel').innerHTML = '<option value="" disabled>–</option>';
+  $('#midiVoice').innerHTML = '<option value="" disabled>–</option>';
+  $('#midiVoice2').innerHTML = '<option value="" disabled>–</option>';
   $('#scoreFirstBar').value = '1'; // Takt-Ausschnitt pro Quelle neu wählen
   $('#scoreBars').value = ''; // leer = ganzes Stück
   if (state.sourceUrl) { URL.revokeObjectURL(state.sourceUrl); state.sourceUrl = null; }
@@ -1006,9 +1039,10 @@ async function loadFile(file) {
 
   try {
     if (kind === 'midi') {
-      // Kanäle anzeigen, dann mit Standardeinstellungen konvertieren
+      // Kanäle für rechte/linke Hand anzeigen, dann mit Standard konvertieren
       const { ons, division } = parseOnsets(state.buf);
       updateChannelControls({ channels: channelInfo(ons), division });
+      syncMidiModeUI();
       convertMidi();
     } else if (kind === 'mscz') {
       let text;
@@ -1233,8 +1267,9 @@ function init() {
   // MIDI-Gruppe: Feld-Änderungen wie bei den anderen Gruppen sofort neu
   // konvertieren (der Knopf bleibt als expliziter Weg bestehen).
   $('#bars').addEventListener('change', convertMidi);
-  $('#channel').addEventListener('change', convertMidi);
-  $('#top').addEventListener('change', convertMidi);
+  $('#midiVoice').addEventListener('change', convertMidi);
+  $('#midiVoice2').addEventListener('change', convertMidi);
+  $('#top').addEventListener('change', () => { syncMidiModeUI(); convertMidi(); });
   $('#staff').addEventListener('change', convertMscz);
   $('#msczBars').addEventListener('change', convertMscz);
   $('#firstBar').addEventListener('change', convertMscz);

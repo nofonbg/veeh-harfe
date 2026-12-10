@@ -5,7 +5,10 @@
  * Logik (wie Python-Version):
  *   - Type-0/1 MIDI wird minimal geparst (Note-On, Tempo ignoriert, nur Ticks).
  *   - Abschnitt ab erstem Ton, `bars` Takte (Zählinhaber beatsPerBar).
- *   - Entweder ein `channel` oder `top: true` (oberste Stimme über alle Kanäle).
+ *   - Ein `channel` (Melodie) oder `top: true` (oberste Stimme über alle
+ *     Kanäle). Wähle ich zusätzlich einen zweiten, anderen Kanal
+ *     (`channel2`, linke Hand), laufen beide auf gemeinsamer Zeitachse
+ *     (Zwei-Stimmen-Modus: t = Onset in Schlägen, voice = 0|1).
  *   - Gleichzeitige Töne (quantisiert gleich) werden als Akkord (beats=0) gestapelt.
  *   - Transposition in MIDI 55–79 (g–g''): Oktavung bevorzugt, sonst
  *     chromatisch (kleinster/mittiger Versatz) – siehe fitPitchesToRange.
@@ -188,26 +191,81 @@ export function parseOnsets(bytes) {
   return { ons, division };
 }
 
-/** Kanäle inkl. Note-Anzahl (für die UI-Auswahl). */
+/**
+ * Kanäle inkl. Note-Anzahl und Tonumfang (für die UI-Auswahl rechte/linke
+ * Hand). min/max/avg = tiefster/höchster/Durchschnittston (MIDI-Nummer) je
+ * Kanal – damit das Dropdown die Lage jedes Kanals direkt anzeigt.
+ */
 export function channelInfo(ons) {
   const map = new Map();
-  for (const [, , , ch] of ons) map.set(ch, (map.get(ch) || 0) + 1);
-  return [...map.entries()].map(([ch, n]) => ({ channel: ch, notes: n }))
+  for (const [, pitch, , ch] of ons) {
+    if (!map.has(ch)) map.set(ch, { channel: ch, notes: 0, min: pitch, max: pitch, sum: 0 });
+    const e = map.get(ch);
+    e.notes += 1;
+    e.sum += pitch;
+    if (pitch < e.min) e.min = pitch;
+    if (pitch > e.max) e.max = pitch;
+  }
+  return [...map.values()]
+    .map((e) => ({ channel: e.channel, notes: e.notes, min: e.min, max: e.max, avg: e.sum / e.notes }))
     .sort((a, b) => a.channel - b.channel);
 }
 
 /**
+ * Sinnvolle Kanäle für die zwei Hände vorschlagen (Erstanzeige): Melodie =
+ * Kanal mit der höchsten Durchschnittslage, Begleitung = Kanal mit der
+ * niedrigsten Lage (anders als die Melodie). Bei nur einem Kanal bleibt die
+ * linke Hand leer. Der Nutzer kann die Wahl danach frei ändern.
+ *
+ * @param {{ channel: number, avg: number }[]} channels (aus channelInfo)
+ * @returns {{ melody: number|null, bass: number|null }}
+ */
+export function suggestHands(channels) {
+  if (!channels.length) return { melody: null, bass: null };
+  if (channels.length === 1) return { melody: channels[0].channel, bass: null };
+  let mel = channels[0];
+  let bass = channels[0];
+  for (const c of channels) {
+    if (c.avg > mel.avg) mel = c;
+    if (c.avg < bass.avg) bass = c;
+  }
+  if (bass.channel === mel.channel) {
+    // Alle Lagen gleich: zweiten Kanal (niedrigste Kanalnummer ≠ Melodie) nehmen
+    bass = channels.find((c) => c.channel !== mel.channel) || { channel: null };
+  }
+  return { melody: mel.channel, bass: bass.channel };
+}
+
+/**
  * MIDI-Bytes → { melody, info }
- * opts: { bars=10, channel=4|null, top=false, beatsPerBar=4, min, max }
+ * opts: { bars=10, channel=null, channel2=null, top=false, beatsPerBar=4,
+ *         min, max, shift }
  *   min/max = Tonumfang der Harfe (sonst Standard 55–79, g–g'')
+ *   channel  = Kanal rechte Hand (Melodie); ohne Wahl greift der erste Kanal
+ *   channel2 = Kanal linke Hand (Begleitung). Zwei verschiedene Kanäle →
+ *              Zwei-Stimmen-Modus (gemeinsame Zeitachse, t + voice 0|1);
+ *              leer/gleich → Einzel-Stimme (kumulative Schläge, wie bisher)
  */
 export function midiToMelody(bytes, opts = {}) {
-  const { bars = 10, channel = 4, top = false, beatsPerBar = 4, shift = null,
-    min = null, max = null } = opts;
+  const { bars = 10, channel: channelOpt = null, channel2: channel2Opt = null,
+    top = false, beatsPerBar = 4, shift = null, min = null, max = null } = opts;
   const { ons, division } = parseOnsets(bytes);
   const barLen = division * beatsPerBar;
   const totalTarget = bars * beatsPerBar;
   const info = { division, totalOnsets: ons.length, channels: channelInfo(ons) };
+  if (!info.channels.length) throw new Error('keine Noten in der MIDI-Datei');
+
+  // Kein hartkodierter Kanal-Default: ohne Wahl greift der erste Kanal.
+  let channel = channelOpt;
+  if (!top && (channel === null || channel === undefined)) channel = info.channels[0].channel;
+  const channel2 = (channel2Opt === null || channel2Opt === undefined || channel2Opt === '')
+    ? null : channel2Opt;
+
+  // Zwei-Stimmen-Modus (rechte + linke Hand): nur bei einem zweiten,
+  // anderen Kanal – beide laufen auf gemeinsamer Zeitachse.
+  if (!top && channel2 !== null && channel2 !== channel) {
+    return twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info });
+  }
 
   let sel, qpos;
   if (top) {
@@ -293,5 +351,90 @@ export function midiToMelody(bytes, opts = {}) {
     : null;
   info.outOfRange = melody.filter((m) => m.outOfRange).map((m) => m.outOfRange);
   info.totalBeats = melody.reduce((s, m) => s + m.beats, 0);
+  return { melody, info };
+}
+
+/**
+ * Zwei-Stimmen-Modus: zwei Kanäle (Kanal = rechte Hand/Melodie, Kanal2 =
+ * linke Hand/Begleitung) auf gemeinsamer Zeitachse. Jeder Eintrag trägt
+ * t = Onset in Schlägen ab Abschnitts-Anfang und voice = 0|1; gleichzeitig
+ * klingende Töne teilen sich dieselbe Zeile (wie bei ABC/MusicXML-Zwei-
+ * Stimmen). Onsets liegen auf dem Sechzehntel-Raster; Akkorde (gleicher
+ * Onset) stapeln mit beats=0, die Dauer misst bis zum nächsten anderen
+ * Onset der eigenen Stimme. Alle Töne beider Stimmen werden mit einem
+ * einzigen Versatz in den Harfen-Umfang gelegt.
+ */
+function twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info }) {
+  // Gemeinsamer Anfang = frühester Onset beider Kanäle (ons ist nach Tick sortiert)
+  const both = ons.filter((o) => o[3] === channel || o[3] === channel2);
+  if (!both.length) throw new Error(`keine Noten auf Kanal ${channel} oder ${channel2}`);
+  const start = both[0][0];
+  const endTick = start + totalTarget * division; // bars * Ticks pro Takt
+
+  // Je Kanal: Onsets quantisieren, nach gleicher Zeit gruppieren (Akkorde),
+  // Dauer = Abstand zum nächsten anderen Onset (letzte Note bis Abschnitts-
+  // Ende). Rohereignisse zuerst sammeln, dann gemeinsam transponieren.
+  const raw = []; // { voice, t, pitch, beats }
+  for (const vi of [0, 1]) {
+    const ch = vi === 0 ? channel : channel2;
+    const chOns = ons.filter((o) => o[3] === ch && o[0] >= start && o[0] < endTick);
+    if (!chOns.length) throw new Error(`keine Noten auf Kanal ${ch}`);
+    chOns.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const groups = []; // { t, pitches: [] }
+    for (const [tick, pitch] of chOns) {
+      const t = Math.round((tick - start) / division * 4) / 4; // Sechzehntel-Raster
+      if (t >= totalTarget - 1e-9) continue;
+      if (groups.length && Math.abs(groups[groups.length - 1].t - t) < 1e-9) {
+        groups[groups.length - 1].pitches.push(pitch);
+      } else {
+        groups.push({ t, pitches: [pitch] });
+      }
+    }
+    if (!groups.length) throw new Error(`keine Noten auf Kanal ${ch} im Abschnitt`);
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      // Dauer: bis zum nächsten anderen Onset; letzte Note bis Abschnitts-Ende
+      let dur = (i + 1 < groups.length) ? groups[i + 1].t - g.t : totalTarget - g.t;
+      dur = Math.max(0.25, Math.min(dur, 32));
+      g.pitches.forEach((pitch, j) => {
+        // Ton 0 der Gruppe trägt die Dauer, weitere Akkordtöne beats=0
+        raw.push({ voice: vi, t: g.t, pitch, beats: j === 0 ? dur : 0 });
+      });
+    }
+  }
+
+  // Alle Töne beider Stimmen mit einem Versatz in den Harfen-Umfang legen
+  const allPitches = raw.map((r) => r.pitch);
+  const fit = fitPitchesToRange(allPitches, { shift, min, max });
+  const outSet = new Set(fit.out);
+  let transposed = 0;
+  const melody = raw.map((r, idx) => {
+    const p2 = fit.pitches[idx];
+    if (p2 !== r.pitch) transposed += 1;
+    const out = outSet.has(idx);
+    return {
+      note: out ? 'PAUSE' : midiPitchToVeeh(p2),
+      beats: r.beats,
+      lyric: '',
+      t: r.t,
+      voice: r.voice,
+      outOfRange: out ? midiNoteName(r.pitch) : null,
+    };
+  });
+  melody.sort((a, b) => a.t - b.t || a.voice - b.voice);
+
+  info.voice = channel;
+  info.voice2 = channel2;
+  info.twoVoices = true;
+  info.note = `Kanal ${channel} (rechte Hand) + Kanal ${channel2} (linke Hand): `
+    + `${raw.length} Anschläge`;
+  info.transposed = transposed;
+  info.octaveShift = fit.shift;
+  info.autoShift = fit.autoShift;
+  info.range = [Math.min(...allPitches), Math.max(...allPitches)];
+  info.outOfRange = melody.filter((m) => m.outOfRange).map((m) => m.outOfRange);
+  // Zeit-Modus: Länge = Spanne bis zum letzten Onset+Dauer (nicht die Summe
+  // beider Stimmen – die würden sich doppeln)
+  info.totalBeats = melody.reduce((s, m) => Math.max(s, (m.t || 0) + m.beats), 0);
   return { melody, info };
 }

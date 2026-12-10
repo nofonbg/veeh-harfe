@@ -45,9 +45,15 @@
 
           <section id="midiControls">
             <label>Takte: <input type="number" id="bars" value="10" min="1" max="200"></label>
-            <label id="channelGroup">Kanal:
-              <select id="channel"></select>
-            </label>
+            <div class="voice-group" id="midiHandGroup">
+              <span class="voice-group-title">Kanäle für rechte und linke Hand</span>
+              <label>Rechte Hand (Melodie):
+                <select id="midiVoice"></select>
+              </label>
+              <label>Linke Hand (Begleitung):
+                <select id="midiVoice2"></select>
+              </label>
+            </div>
             <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
           </section>
 
@@ -157,6 +163,6 @@
 
   <!-- PDF-Export-Bibliothek (einzige Vendor-Datei, keine weiteren Abhängigkeiten) -->
   <script src="js/vendor/jspdf.umd.min.js"></script>
-  <script type="module" src="js/app.js?v=45"></script>
+  <script type="module" src="js/app.js?v=46"></script>
 </body>
 </html>
