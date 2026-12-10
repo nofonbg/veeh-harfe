@@ -453,16 +453,18 @@ body.busy label, body.busy #dropzone { cursor: wait; }
 }
 .pgsel-list label:has(input:checked) { border-color: var(--accent); background: #eef3fc; }
 
-/* Seiten-Verteilung: separat hervorgehobener Hinweis (ganze Zeile) */
+/* Seiten-Verteilung: Hinweis als neutrale Info-Box (Akzent-Blau), keine
+   Warn-Färbung: der Hinweis beschreibt den Zustand (passt auf eine Seite /
+   Abstand verkleinert / Seiten aktiv), er warnt nicht. */
 #pageControls .page-hint {
   flex: 1 0 100%;
   margin: 0 0 .4rem;
   padding: .5rem .8rem;
-  background: #fff3cd;
-  border-left: 4px solid #e0a800;
+  background: #eef3fb;
+  border-left: 4px solid #2c60c1;
   border-radius: 4px;
-  font-weight: 600;
-  color: #664d03;
+  font-weight: 500;
+  color: #23406e;
 }
 
 .page-hint:empty { display: none; }
