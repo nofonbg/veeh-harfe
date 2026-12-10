@@ -13,7 +13,7 @@ import {
 } from './midi.js?v=46';
 import { parseScoreInfo, msczToMelody, readMscx } from './mscz.js';
 import { readMusicXml, musicXmlToMelody, parseMusicXmlInfo, distributeBars } from './musicxml.js';
-import { abcToMelody } from './abc.js';
+import { abcToMelody, clefDisplayName } from './abc.js?v=48';
 import { lilypondToMelody } from './lilypond.js';
 import { analyzePixels } from './omr.js';
 import { createPlayer } from './player.js';
@@ -915,13 +915,20 @@ function updateMsczControls(info) {
  *  das zweite Dropdown erlaubt, eine zweite Stimme gemeinsam aufs Blatt zu
  *  legen – z. B. Ob + Tb bei vierstimmigem Material). */
 function setupVoiceControls(info) {
+  // Label: „Stimme <id> ( Titel) – N Töne". Titel kommt aus nm=".."/name=".."
+  // bzw. dem freien Wort hinter den V:-Feldern; ohne Titel zeigt stattdessen
+  // der clef-Name den Anzeigenamen (clef=treble → „Höhe", clef=bass → „Baß").
+  const voiceLabel = (v) => {
+    const hint = v.name || clefDisplayName(v.clef) || '';
+    return `Stimme ${v.id}${hint ? ` (${hint})` : ''} – ${v.notes} Töne`;
+  };
   const sel = $('#scoreVoice');
   sel.innerHTML = '';
   const voices = info.voices || [];
   for (const v of voices) {
     const opt = document.createElement('option');
     opt.value = String(v.id);
-    opt.textContent = `Stimme ${v.id}${v.name ? ` (${v.name})` : ''} – ${v.notes} Töne`;
+    opt.textContent = voiceLabel(v);
     if (String(v.id) === String(info.voice)) opt.selected = true;
     sel.appendChild(opt);
   }
@@ -932,7 +939,7 @@ function setupVoiceControls(info) {
   for (const v of voices) {
     const opt = document.createElement('option');
     opt.value = String(v.id);
-    opt.textContent = `Stimme ${v.id}${v.name ? ` (${v.name})` : ''} – ${v.notes} Töne`;
+    opt.textContent = voiceLabel(v);
     if (info.voice2 && String(v.id) === String(info.voice2)) opt.selected = true;
     sel2.appendChild(opt);
   }
@@ -1273,6 +1280,24 @@ function init() {
     } catch (err) {
       setInfo(`Aktualisieren: ${err.message}`, true);
     }
+  });
+
+  // Dialog „Stimmen, Kanäle & Takte": die Wahlgruppen für die Hände
+  // (Kanäle bzw. Stimmen) und den Taktbereich liegen im Dialog. Die
+  // Änderung-Listener unten bounden über die IDs – der Dialog bleibt
+  // offen, während die Vorschau im Hintergrund sofort neu rechnet.
+  const convDlg = $('#convertDialog');
+  $('#convertBtn').addEventListener('click', () => {
+    convDlg.hidden = false;
+    const first = convDlg.querySelector('select:not([disabled]), input:not([disabled])');
+    if (first) first.focus();
+  });
+  $('#convertCloseBtn').addEventListener('click', () => { convDlg.hidden = true; });
+  convDlg.addEventListener('click', (e) => {
+    if (e.target === convDlg) convDlg.hidden = true; // Klick auf backdrop
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !convDlg.hidden) convDlg.hidden = true;
   });
 
   // MIDI-Gruppe: Feld-Änderungen wie bei den anderen Gruppen sofort neu

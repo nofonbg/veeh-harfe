@@ -44,6 +44,30 @@ const LETTER_MIDI = {
   c: 72, d: 74, e: 76, f: 77, g: 79, a: 81, b: 83,
 };
 
+// Freundliche Namen für ABC-Clef-Felder (clef=… in V:-Zeilen): werden in
+// der Stimmen-Anzeige und Info-Zeile gezeigt, wenn eine Stimme keinen eigenen
+// Titel hat (z. B. „V:RH clef=treble" → „Stimme RH (Höhe)"). Unbekannte
+// Werte → '' (dann bleibt nur „Stimme <id>" übrig).
+const CLEF_NAMES = {
+  treble: 'Höhe', p: 'Höhe', g: 'Höhe',
+  bass: 'Baß', f: 'Baß',
+  c: 'Alt-Stimme', alto: 'Alt-Stimme',
+  t: 'Tenor-Stimme', tenor: 'Tenor-Stimme',
+  perc: 'Schlagzeug', percussion: 'Schlagzeug',
+};
+
+/** Clef-Wert (wie in V:-Zeilen) → freundlicher Anzeigename ('' = keiner). */
+export function clefDisplayName(clef) {
+  return CLEF_NAMES[String(clef || '').toLowerCase()] || '';
+}
+
+/** Anzeigesuffix einer Stimme: „ ( Titel)" – Titel aus nm=".."/name=".."
+ *  bzw. freiem Wort, sonst der clef-Name; '' wenn beides fehlt. */
+export function voiceSuffix(meta) {
+  const nm = (meta && meta.name) || (meta && clefDisplayName(meta.clef)) || '';
+  return nm ? ` (${nm})` : '';
+}
+
 // Vorzeichen-Reihenfolgen für die Tonart-Auflösung (K:-Feld)
 const SHARP_ORDER = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
 const FLAT_ORDER = ['B', 'E', 'A', 'D', 'G', 'C', 'F'];
@@ -354,18 +378,33 @@ export function abcToMelody(text, opts = {}) {
     if (vm) {
       const id = vm[1];
       let name = '';
+      let clef = '';
       // Stimmentitel: nm=".." (ABC-Standard) oder name=".." (MuseScore-
       // Export u. a.); sonst erstes Wort hinter der Stimmen-Id
       const nm = /(?:nm|name)\s*=\s*"([^"]*)"/.exec(vm[2]);
       if (nm) name = nm[1];
       else {
-        const rest = vm[2].replace(/(?:nm|name)\s*=\s*"[^"]*"/, '').trim().split(/\s+/)[0];
+        // ABC-Felder (clef=…, octave=…, transpose=…) sind Schlüssel=Wert-
+        // Paare, keine Namensteile – werden sie entfernt, bleibt das freie
+        // Wort hinter den Feldern als Titel übrig (z. B. „V:RH clef=treble
+        // Melodie" → Titel „Melodie"; „V:RH clef=treble" → kein Titel,
+        // dafür unten die Clef merken)
+        const rest = vm[2]
+          .replace(/(?:nm|name)\s*=\s*"[^"]*"/, '')
+          .replace(/[A-Za-z]\w*\s*=\s*[^\s]+/g, ' ')
+          .trim()
+          .split(/\s+/)[0];
         if (rest && !/^\d+$/.test(rest)) name = rest;
       }
+      // Clef-Feld separat merken (für den freundlichen Anzeigenamen
+      // „Höhe"/„Baß" im Stimmen-Dropdown und in der Info-Zeile)
+      const cm = /\b(?:clef|clef_position)\s*=\s*([A-Za-z]+)/i.exec(vm[2]);
+      if (cm) clef = cm[1].toLowerCase();
       // Stimme registrieren; Name aus nm=".."/name=".." oder erstem Wort
       // (auch wenn die Stimme schon existiert – z. B. doppelte V:-Zeile)
-      const meta = voices.get(id) || { id, name: '' };
+      const meta = voices.get(id) || { id, name: '', clef: '' };
       if (name) meta.name = name;
+      if (clef) meta.clef = clef;
       voices.set(id, meta);
       currentVoice = id;
       getState(id);
@@ -541,10 +580,7 @@ export function abcToMelody(text, opts = {}) {
         start: round6(Math.max(r.start, t0) - t0),
         end: round6(Math.min(r.end, t1) - t0),
       }));
-    const nameOf = (id) => {
-      const nm = (voices.get(id) || {}).name || '';
-      return nm ? ` (${nm})` : '';
-    };
+    const nameOf = (id) => voiceSuffix(voices.get(id));
     const info = {
       kind: 'abc',
       note: `ABC ${title[0] ? `„${title[0]}“ • ` : ''}`
@@ -557,6 +593,7 @@ export function abcToMelody(text, opts = {}) {
       voices: [...states.values()].map((v) => ({
         id: v.id,
         name: (voices.get(v.id) || {}).name || '',
+        clef: (voices.get(v.id) || {}).clef || '',
         notes: v.events.filter((e) => e[1] !== null).length,
       })),
       totalOnsets: allPitches.length,
@@ -632,7 +669,7 @@ export function abcToMelody(text, opts = {}) {
   const info = {
     kind: 'abc',
     note: `ABC ${title[0] ? `„${title[0]}“ • ` : ''}Stimme ${selId}`
-      + (voiceMeta.name ? ` (${voiceMeta.name})` : '')
+      + voiceSuffix(voiceMeta)
       + (fb > 1 || sliceBars.length < fileMeasures
         ? ` • Takte ${fb}–${fb + sliceBars.length - 1}` : ''),
     voice: selId,
@@ -641,6 +678,7 @@ export function abcToMelody(text, opts = {}) {
       // leer = kein deklarierter Stimmentitel; die Anzeige ergänzt dann
       // nur „Stimme <id>" (kein doppeltes „Stimme 1 (Stimme 1)")
       name: (voices.get(v.id) || {}).name || '',
+      clef: (voices.get(v.id) || {}).clef || '',
       notes: v.events.filter((e) => e[1] !== null).length,
     })),
     totalOnsets: pitches.length,

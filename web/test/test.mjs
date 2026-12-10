@@ -644,7 +644,7 @@ import { analyzePixels } from '../js/omr.js';
 
 // 9) ABC-Parser: Töne/Oktaven, Tonart-Vorzeichen, Dauern, Akkorde, Bindung,
 //    Pausen, Taktarten, Stimmen-Wahl, Versatz, Fehlerfälle
-import { abcToMelody } from '../js/abc.js';
+import { abcToMelody, clefDisplayName } from '../js/abc.js';
 {
   const s = (r) => r.melody.map((m) => `${m.note}/${m.beats}`).join(' ');
   let ok = true;
@@ -759,6 +759,42 @@ import { abcToMelody } from '../js/abc.js';
       m.info.voice, mCl.info.voice, JSON.stringify(m.info.voices)); ok = false;
   } else {
     console.log('PASS ABC: Stimmentitel name="..", kein Phantom, Default = frühester Onset');
+  }
+
+  // V:-Kopfzeilen mit Feldern (meins.abc-Muster): clef=… ist ein
+  // Schlüssel=Wert-Feld, kein Namensteil – die Stimme merkt sich die Clef
+  // für den freundlichen Anzeigenamen (Höhe/Baß) statt „(clef=treble)".
+  // Ein freies Wort HINTER den Feldern bleibt der Titel.
+  const clef = abcToMelody([
+    'X:1', 'T:ClefTest', 'L:1/4', 'M:4/4', 'K:C',
+    'V:RH clef=treble', 'C D | E F |',
+    'V:LH clef=bass', 'C, D, | E, F, |',
+  ].join('\n'));
+  const cv = clef.info.voices;
+  if (cv.length !== 2 || cv[0].id !== 'RH' || cv[0].name !== '' || cv[0].clef !== 'treble'
+    || cv[1].id !== 'LH' || cv[1].name !== '' || cv[1].clef !== 'bass'
+    || clef.info.note !== 'ABC „ClefTest“ • Stimme RH (Höhe)') {
+    console.log('FAIL ABC: clef=-Feld', JSON.stringify(cv), clef.info.note); ok = false;
+  } else {
+    console.log('PASS ABC: V:-Feld clef= kein Name; Clef als Höhe/Baß gemerkt');
+  }
+
+  const clefName = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\nV:RH clef=treble Melodie\nC D |\n');
+  const cn = clefName.info.voices[0];
+  if (cn.name !== 'Melodie' || cn.clef !== 'treble'
+    || clefName.info.note !== 'ABC Stimme RH (Melodie)') {
+    console.log('FAIL ABC: freies Wort hinter Feld', JSON.stringify(cn), clefName.info.note); ok = false;
+  } else {
+    console.log('PASS ABC: freies Wort hinter clef=-Feld bleibt Stimmentitel');
+  }
+
+  // clefDisplayName: bekannte Werte → freundlicher Name, Unbekanntes → ''
+  if (clefDisplayName('treble') !== 'Höhe' || clefDisplayName('bass') !== 'Baß'
+    || clefDisplayName('F') !== 'Baß' || clefDisplayName('P') !== 'Höhe'
+    || clefDisplayName('unbekannt') !== '' || clefDisplayName('') !== '') {
+    console.log('FAIL ABC: clefDisplayName'); ok = false;
+  } else {
+    console.log('PASS ABC: clefDisplayName (treble→Höhe, bass/F→Baß, sonst leer)');
   }
 
   // Takt-Auswahl („Ab Takt"/„Takte"): Ausschnitt relativ zum ersten

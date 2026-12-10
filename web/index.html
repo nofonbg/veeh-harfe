@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Veeh-Harfe – Vorlagen-Generator</title>
-  <link rel="stylesheet" href="css/style.css?v=28">
+  <link rel="stylesheet" href="css/style.css?v=29">
 </head>
 <body>
   <main>
@@ -43,49 +43,11 @@
             <span id="paperHint" class="hint"></span>
           </section>
 
-          <section id="midiControls">
-            <label>Takte: <input type="number" id="bars" value="10" min="1" max="200"></label>
-            <div class="voice-group" id="midiHandGroup">
-              <span class="voice-group-title">Kanäle für rechte und linke Hand</span>
-              <label>Rechte Hand (Melodie):
-                <select id="midiVoice"></select>
-              </label>
-              <label>Linke Hand (Begleitung):
-                <select id="midiVoice2"></select>
-              </label>
-            </div>
-            <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
-          </section>
-
-          <section id="msczControls">
-            <label>Staff:
-              <select id="staff"></select>
-            </label>
-            <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
-            <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
-          </section>
-
-          <section id="scoreControls">
-            <div class="voice-group">
-              <span class="voice-group-title">Stimmen für linke und rechte Hand</span>
-              <label>1. Stimme:
-                <select id="scoreVoice"></select>
-              </label>
-              <label>2. Stimme:
-                <select id="scoreVoice2"></select>
-              </label>
-            </div>
-            <label>Ab Takt:
-              <input type="number" id="scoreFirstBar" value="1" min="1">
-            </label>
-            <label>Takte:
-              <input type="number" id="scoreBars" min="1" placeholder="alle">
-            </label>
-          </section>
-
-          <section id="omrControls">
-            <label>Takte: <input type="number" id="omrBars" value="4" min="1" max="200"></label>
-            <span class="hint">Vom OMR erkannte Taktzahl – Ändern begrenzt den Inhalt neu</span>
+          <section id="convertControls">
+            <button id="convertBtn" type="button">Stimmen, Kanäle &amp; Takte …</button>
+            <span class="hint">Wahl der Hand-Stimmen (Kanäle bzw. Stimmen für
+              rechte und linke Hand) und des Taktbereichs – im Dialog,
+              Änderungen wirken sofort</span>
           </section>
 
           <section id="shiftControls">
@@ -161,8 +123,68 @@
     </div>
   </div>
 
+  <!-- Dialog: Hand-Stimmen (Kanäle/Stimmen) und Taktbereich – die
+       Wahlgruppen, die bisher als Karten unter „Optionen" standen. Die
+       IDs bleiben gleich, daher binden die bestehenden Änderung-Listener
+       in app.js unverändert; Änderungen konvertieren sofort. -->
+  <div id="convertDialog" class="dialog-backdrop" hidden>
+    <div class="dialog dialog-convert" role="dialog" aria-modal="true" aria-labelledby="convertDialogTitle">
+      <h3 id="convertDialogTitle">Stimmen, Kanäle &amp; Takte</h3>
+      <p class="dialog-sub">Wahl für das geladene Stück – Änderungen wirken sofort.</p>
+
+      <section id="midiControls">
+        <label>Takte: <input type="number" id="bars" value="10" min="1" max="200"></label>
+        <div class="voice-group" id="midiHandGroup">
+          <span class="voice-group-title">Kanäle für rechte und linke Hand</span>
+          <label>Rechte Hand (Melodie):
+            <select id="midiVoice"></select>
+          </label>
+          <label>Linke Hand (Begleitung):
+            <select id="midiVoice2"></select>
+          </label>
+        </div>
+        <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
+      </section>
+
+      <section id="msczControls">
+        <label>Staff:
+          <select id="staff"></select>
+        </label>
+        <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
+        <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
+      </section>
+
+      <section id="scoreControls">
+        <div class="voice-group">
+          <span class="voice-group-title">Stimmen für linke und rechte Hand</span>
+          <label>1. Stimme:
+            <select id="scoreVoice"></select>
+          </label>
+          <label>2. Stimme:
+            <select id="scoreVoice2"></select>
+          </label>
+        </div>
+        <label>Ab Takt:
+          <input type="number" id="scoreFirstBar" value="1" min="1">
+        </label>
+        <label>Takte:
+          <input type="number" id="scoreBars" min="1" placeholder="alle">
+        </label>
+      </section>
+
+      <section id="omrControls">
+        <label>Takte: <input type="number" id="omrBars" value="4" min="1" max="200"></label>
+        <span class="hint">Vom OMR erkannte Taktzahl – Ändern begrenzt den Inhalt neu</span>
+      </section>
+
+      <div class="dialog-actions">
+        <button id="convertCloseBtn" type="button">Schließen</button>
+      </div>
+    </div>
+  </div>
+
   <!-- PDF-Export-Bibliothek (einzige Vendor-Datei, keine weiteren Abhängigkeiten) -->
   <script src="js/vendor/jspdf.umd.min.js"></script>
-  <script type="module" src="js/app.js?v=47"></script>
+  <script type="module" src="js/app.js?v=48"></script>
 </body>
 </html>
