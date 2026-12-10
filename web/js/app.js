@@ -1058,6 +1058,10 @@ async function loadFile(file) {
   if (state.sourceUrl) { URL.revokeObjectURL(state.sourceUrl); state.sourceUrl = null; }
   const kind = detectKind(file.name, state.buf, file.type);
   state.kind = kind;
+  // Staff-Auswahl nur bei MuseScore-Dateien nötig – bei allen anderen
+  // Dateitypen ausgegraut (disabled), damit die inaktive Gruppe als
+  // solche erkennbar ist (Label-Grau via CSS :has-Regel).
+  $('#staff').disabled = kind !== 'mscz';
 
   try {
     if (kind === 'midi') {

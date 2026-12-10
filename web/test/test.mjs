@@ -296,6 +296,47 @@ import { detectKind } from '../js/filekind.js';
   if (ok) console.log('PASS detectKind: Magic Bytes + Endung + MIME');
 }
 
+// 6b) MuseScore-Text-Pfad: .mscx ist reines XML (kein ZIP) und muss ohne
+//     ZIP-Zugriff dekodiert und durchgerechnet werden; echte .mscz bleiben
+//     ZIP-pflichtig (Fake-ZIP ohne EOCD wirft weiterhin einen Fehler).
+import { readMscx, msczToMelody, parseScoreInfo } from '../js/mscz.js';
+{
+  const mscx = `<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.00">
+  <Score>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>`;
+  const enc = new TextEncoder().encode(mscx);
+  const buf = enc.buffer.slice(enc.byteOffset, enc.byteOffset + enc.byteLength);
+  const fail = (w) => { console.log(`FAIL mscz-Text: ${w}`); process.exitCode = 1; };
+  let ok = true;
+  const text = await readMscx(buf);
+  if (text !== mscx) { fail('readMscx dekodiert .mscx-Text nicht 1:1'); ok = false; }
+  const info = parseScoreInfo(text);
+  if (JSON.stringify(info.notesPerStaff) !== JSON.stringify([2])) {
+    fail(`parseScoreInfo notesPerStaff = ${JSON.stringify(info.notesPerStaff)}`); ok = false;
+  }
+  const { melody } = await msczToMelody(buf, { staff: 1, bars: 1, min: 40, max: 90 });
+  const events = melody.filter((e) => e.note !== 'PAUSE').length;
+  if (events !== 2) { fail(`msczToMelody Events = ${events}`); ok = false; }
+  // Fake-ZIP (nur PK-Signatur, kein EOCD): ZIP-Pfad muss weiterhin laufen
+  let threw = '';
+  try {
+    await readMscx(Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]).buffer);
+  } catch (e) { threw = e.message; }
+  if (!threw.includes('kein ZIP')) { fail(`Fake-ZIP-Fehler = „${threw}“`); ok = false; }
+  if (ok) console.log('PASS mscz: .mscx-Text-Pfad (readMscx/parseScoreInfo/msczToMelody)');
+}
+
 // 7) MusicXML-Parser (score-partwise): Vorzeichen, Akkorde, Pausen, Dauer
 import { readMusicXml, musicXmlToMelody, keySignatureAlter, parseMusicXmlInfo, distributeBars } from '../js/musicxml.js';
 {

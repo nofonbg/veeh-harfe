@@ -34,6 +34,11 @@ function chordBeats(el, fullBar = 0) {
 
 /** Lädt .mscx-Bytes aus .mscz (oder direkt aus .mscx-Text). */
 export async function readMscx(bytes) {
+  // .mscz ist ein ZIP (Start-Signatur „PK"); .mscx ist reiner XML-Text.
+  // Text nie mit dem ZIP-Pfad schicken, sonst „kein ZIP (EOCD)".
+  const d = new Uint8Array(bytes);
+  const isZip = d.length > 3 && d[0] === 0x50 && d[1] === 0x4b;
+  if (!isZip) return new TextDecoder().decode(d);
   const xmlBytes = await extractByExtension(bytes, '.mscx');
   return new TextDecoder().decode(xmlBytes);
 }

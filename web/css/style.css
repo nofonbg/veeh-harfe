@@ -614,6 +614,12 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border-color: var(--accent);
 }
 
+/* Staff-Auswahl gibt es nur bei MuseScore-Dateien (.mscz/.mscx): bei
+   anderen Dateitypen ist das <select> disabled (der Browser graut es
+   selbst aus) und das Label wird mit ausgegraut, damit klar ist,
+   dass diese Gruppe hier nicht arbeitet. */
+#msczControls label:has(#staff:disabled) { color: var(--muted); }
+
 /* Checkbox (Oberstimme) ohne Input-Rahmen – nur das Kästchen selbst */
 .dialog-convert input[type=checkbox] {
   padding: 0;
