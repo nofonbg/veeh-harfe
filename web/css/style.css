@@ -60,8 +60,9 @@ main {
     display: grid;
     grid-template-columns: 400px minmax(0, 860px);
     gap: 0 24px;
-    /* stretch: beide Spalten gleich hoch – die linke füllt sich über die
-       wachsende Datei-Box bis zum unteren Ende der rechten Spalte */
+    /* stretch: beide Spalten gleich hoch; die linke hält ihre Karten auf
+       natürlicher Höhe (unten bleibt der Rest frei), die rechte wächst
+       mit der mehrseitigen Vorschau */
     align-items: stretch;
   }
 }
@@ -69,9 +70,8 @@ main {
 /* ---------- Karten ---------- */
 /* Obere Kante der linken Kartenspalte bündig mit der Überschrift rechts
    (.page-title padding-top) – gemeinsame Oberkante beider Spalten.
-   Flex-Spalte: die Datei-Karte wächst über die Datei-Box mit, bis das
-   untere Ende bündig mit dem Ende der rechten Spalte abschließt – auch
-   wenn dort Statusmeldungen eingeblendet werden. */
+   Flex-Spalte mit natürlicher Kartenhöhe: der Stapel endet nach der
+   letzten Karte, unabhängig von der Vorschau-Höhe in der rechten Spalte. */
 .col-input {
   padding-top: 1.2rem;
   display: flex;
@@ -80,18 +80,11 @@ main {
 
 .col-input .card:last-child { margin-bottom: 0; }
 
-.col-input .card:first-child {
-  display: flex;
-  flex-direction: column;
-  /* Wachstkarte: füllt den Rest der Spalte, damit das untere Ende der
-     linken Spalte bündig mit dem Ende der rechten Spalte abschließt */
-  flex-grow: 1;
-}
-
-.col-input .card:first-child #dropzone {
-  flex: 1;
-  max-height: 560px; /* Begrenzung für sehr hohe Vorschauen (Mehr-Seiten) */
-}
+/* Die Karten behalten ihre natürliche Höhe – die Datei-Box wächst nicht
+   mehr mit der Vorschau-Höhe mit (früher „Wachstkarte" als erstes Kind der
+   Spalte, die das untere Ende der linken Spalte bündig zur rechten machte).
+   Bei mehrseitiger Vorschau wird nur die Spalte mit der Vorschau länger;
+   links bleibt der Stapel gleich hoch. */
 
 .card {
   background: var(--card);
