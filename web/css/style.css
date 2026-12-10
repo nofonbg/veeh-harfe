@@ -168,8 +168,9 @@ input[type=number] { width: 4.6rem; }
   border-color: var(--accent);
 }
 
-/* Primäraktionen rot hervorgehoben (Aktualisieren / Abspielen) */
-#applyBtn, #playBtn {
+/* Primäraktionen blau hervorgehoben (Aktualisieren / Abspielen /
+   „Stimmen, Kanäle & Takte …") */
+#applyBtn, #playBtn, #convertBtn {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;

@@ -1063,7 +1063,16 @@ async function loadFile(file) {
     if (kind === 'midi') {
       // Kanäle für rechte/linke Hand anzeigen, dann mit Standard konvertieren
       const { ons, division } = parseOnsets(state.buf);
-      updateChannelControls({ channels: channelInfo(ons), division });
+      const chans = channelInfo(ons);
+      updateChannelControls({ channels: chans, division });
+      // „1. Stimme"-Dropdown als Stimmen-Anzeige befüllen: bei genau einem
+      // Kanal (z. B. Demostück Hänschen klein) steht dort „nur eine Stimme"
+      // statt einer leeren Box. Bei mehreren Kanälen regelt die
+      // Kanal-Gruppe die Hand-Wahl; dort bleibt das Dropdown „–".
+      if (chans.length === 1) {
+        $('#scoreVoice').innerHTML =
+          '<option value="" selected>nur eine Stimme</option>';
+      }
       // Takte-Vorschlag = eigene Stücklänge (Takt der letzten Note, auf die
       // nächste Taktlinie aufgerundet): kurze Stücke werden nicht mehr mit
       // leeren Padding-Takte bis zum Feld-Default (10) gestreckt. Das Feld
