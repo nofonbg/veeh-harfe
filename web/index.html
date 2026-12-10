@@ -10,9 +10,27 @@
   <main>
     <div class="layout">
       <div class="col-input">
-        <!-- Layout „Karten": Reihenfolge oben → unten: Optionen,
-             Wiedergabe & Export, Datei (die Datei-Box steht bewusst am
-             Ende – sie wächst nicht mehr mit der Vorschau-Höhe mit) -->
+        <!-- Layout „Karten": Reihenfolge oben → unten: Datei, Optionen,
+             Wiedergabe & Export – Workflow-Reihenfolge: erst eine Datei
+             laden, dann die Einstellungen, dann Abspielen/Export. Die
+             Datei-Box wächst nicht mehr mit der Vorschau-Höhe mit. -->
+        <section class="card">
+          <h2 class="card-title">Datei</h2>
+          <div id="dropzone" class="ants-on">
+            <!-- Laufende Ameisen (animierte Strichlinien) solange keine
+                 eigene Datei geladen ist; gestylt in style.css -->
+            <svg class="ants" aria-hidden="true" focusable="false"><rect/></svg>
+            <p><strong>Datei hierher ziehen</strong> oder klicken zum Auswählen</p>
+            <div class="hint formats">
+              <p class="formats-title">Unterstützt:</p>
+              <p>mid, mscz, mscx, musicxml, mxl, abc, ly, ily</p>
+              <p>png, jpg, pdf (nur mit OMR)</p>
+            </div>
+            <input type="file" id="file" hidden
+                   accept=".mid,.midi,.mscz,.mscx,.musicxml,.mxl,.xml,.abc,.abh,.ly,.ily,.png,.jpg,.jpeg,.gif,.webp,.pdf">
+          </div>
+        </section>
+
         <section class="card">
           <h2 class="card-title">Optionen</h2>
           <section id="harpControls">
@@ -62,23 +80,6 @@
             <button id="printBtn" type="button">💾 Als PDF speichern</button>
             <label>Tempo: <input type="number" id="bpm" value="120" min="20" max="300"> BPM</label>
           </section>
-        </section>
-
-        <section class="card">
-          <h2 class="card-title">Datei</h2>
-          <div id="dropzone" class="ants-on">
-            <!-- Laufende Ameisen (animierte Strichlinien) solange keine
-                 eigene Datei geladen ist; gestylt in style.css -->
-            <svg class="ants" aria-hidden="true" focusable="false"><rect/></svg>
-            <p><strong>Datei hierher ziehen</strong> oder klicken zum Auswählen</p>
-            <div class="hint formats">
-              <p class="formats-title">Unterstützt:</p>
-              <p>mid, mscz, mscx, musicxml, mxl, abc, ly, ily</p>
-              <p>png, jpg, pdf (nur mit OMR)</p>
-            </div>
-            <input type="file" id="file" hidden
-                   accept=".mid,.midi,.mscz,.mscx,.musicxml,.mxl,.xml,.abc,.abh,.ly,.ily,.png,.jpg,.jpeg,.gif,.webp,.pdf">
-          </div>
         </section>
       </div>
 
