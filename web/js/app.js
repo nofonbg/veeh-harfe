@@ -582,9 +582,13 @@ function buildPageSvgs() {
     + (state.sourceIsDemo ? ' (Beispiel)' : '');
   const totalBeats = state.info.totalBeats;
   const { pageH, beatsPerPage } = pageMetrics(profile);
-  // Gleiches Threshold wie in veeh.js: Kompression greift, wenn
-  // totalBeats * dy > nutzbare Höhe (Seite minus Kopf 180 minus Fuß 160).
-  const compressed = totalBeats * DY_FULL > pageH - 340;
+  // Kompression-Meldung/Seitenwahl nur bei SPÜRBAR verkleinertem Abstand
+  // (< 90 % des Normalabstands): leichte Überhöhung der nutzbaren Höhe
+  // bleibt unauffällig auf einer Seite (veeh.js verkleinert dann nur knapp,
+  // um den Inhalt nicht über den Seitenrand zu legen).
+  const usableH = pageH - 340; // Seite minus Kopf 180 minus Fuß 160
+  const fitScale = usableH / Math.max(1, totalBeats * DY_FULL);
+  const compressed = fitScale < 0.9;
 
   // Seitenverteilung: Entscheidung des Nutzers (state.pageCount);
   // ohne Kompression gibt es nur eine Seite.
@@ -1042,6 +1046,13 @@ async function loadFile(file) {
       // Kanäle für rechte/linke Hand anzeigen, dann mit Standard konvertieren
       const { ons, division } = parseOnsets(state.buf);
       updateChannelControls({ channels: channelInfo(ons), division });
+      // Takte-Vorschlag = eigene Stücklänge (Takt der letzten Note, auf die
+      // nächste Taktlinie aufgerundet): kurze Stücke werden nicht mehr mit
+      // leeren Padding-Takte bis zum Feld-Default (10) gestreckt. Das Feld
+      // bleibt wie bisher für Ausschnitte längerer Stücke frei editierbar.
+      const lastBeat = ons.reduce((s, [tick]) => Math.max(s, tick), 0) / division;
+      $('#bars').value = String(
+        Math.min(200, Math.max(1, Math.floor(lastBeat / 4) + 1)));
       syncMidiModeUI();
       convertMidi();
     } else if (kind === 'mscz') {
