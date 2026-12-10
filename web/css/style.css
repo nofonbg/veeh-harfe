@@ -614,6 +614,19 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border-color: var(--accent);
 }
 
+/* Takt-Ausschnitt („Ab Takt" + „Takte") je Gruppe nebeneinander in einer
+   Zeile: die zwei Zahl-Felder gehören zusammen, der Dialog wird dadurch
+   kürzer und übersichtlicher. */
+.dialog-convert .bar-row {
+  display: flex;
+  gap: 14px;
+}
+
+.dialog-convert .bar-row label {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Staff-Auswahl gibt es nur bei MuseScore-Dateien (.mscz/.mscx): bei
    anderen Dateitypen ist das <select> disabled (der Browser graut es
    selbst aus) und das Label wird mit ausgegraut, damit klar ist,

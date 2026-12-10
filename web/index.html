@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Veeh-Harfe – Vorlagen-Generator</title>
-  <link rel="stylesheet" href="css/style.css?v=32">
+  <link rel="stylesheet" href="css/style.css?v=33">
 </head>
 <body>
   <main>
@@ -153,8 +153,10 @@
         <label>Staff (nur für mscz/mscx):
           <select id="staff"></select>
         </label>
-        <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
-        <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
+        <div class="bar-row">
+          <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
+          <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
+        </div>
       </section>
 
       <section id="scoreControls">
@@ -167,12 +169,14 @@
             <select id="scoreVoice2"></select>
           </label>
         </div>
-        <label>Ab Takt:
-          <input type="number" id="scoreFirstBar" value="1" min="1">
-        </label>
-        <label>Takte:
-          <input type="number" id="scoreBars" min="1" placeholder="alle">
-        </label>
+        <div class="bar-row">
+          <label>Ab Takt:
+            <input type="number" id="scoreFirstBar" value="1" min="1">
+          </label>
+          <label>Takte:
+            <input type="number" id="scoreBars" min="1" placeholder="alle">
+          </label>
+        </div>
       </section>
 
       <section id="omrControls">
