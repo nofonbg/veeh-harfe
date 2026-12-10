@@ -925,12 +925,23 @@ function setupVoiceControls(info) {
   const sel = $('#scoreVoice');
   sel.innerHTML = '';
   const voices = info.voices || [];
-  for (const v of voices) {
+  if (voices.length === 1) {
+    // Genau eine Stimme: keine echte Auswahlmöglichkeit – das Dropdown sagt
+    // es direkt („nur eine Stimme") statt einen einzelnen Eintrag aufzulisten.
+    // Der Wert bleibt die Stimulentität, die Umrechnung läuft unverändert.
     const opt = document.createElement('option');
-    opt.value = String(v.id);
-    opt.textContent = voiceLabel(v);
-    if (String(v.id) === String(info.voice)) opt.selected = true;
+    opt.value = String(voices[0].id);
+    opt.textContent = 'nur eine Stimme';
+    opt.selected = true;
     sel.appendChild(opt);
+  } else {
+    for (const v of voices) {
+      const opt = document.createElement('option');
+      opt.value = String(v.id);
+      opt.textContent = voiceLabel(v);
+      if (String(v.id) === String(info.voice)) opt.selected = true;
+      sel.appendChild(opt);
+    }
   }
   // Zweite Stimme: „leer lassen" = nur eine Stimme; sonst dieselbe Liste,
   // die aktuelle Wahl (info.voice2) bleibt vorausgewählt.
