@@ -588,15 +588,22 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   overflow-y: auto;
 }
 
+/* Gruppen als helle Subpanels (Hintergrund + Haarline statt Trennlinie):
+   klare Gliederung, aber ohne die Kasten-im-Kasten-Wirkung voll umrandeter
+   Cards – der Dialog bleibt eine Oberfläche, die Gruppen lesen sich als
+   Abschnitte im modernen Settings-Stil. */
 .dialog-convert > section {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  background: #f7f9fc;
+  border: 1px solid #e5eaf2;
+  border-radius: 10px;
+  padding: 12px;
 }
 
 .dialog-convert > section + section {
-  border-top: 1px solid #f0f1f4;
-  padding-top: 12px;
+  margin-top: 12px;
 }
 
 /* Selects im Dialog wie die Inputs behandelt (gleicher Rahmen/Größe) */
