@@ -6,7 +6,8 @@
  *     übersprungen; Notentext in geschweiften Blöcken { … } wird geparst.
  *   - Tonlagen: \relative <Tonart> { … } (Verkettkette vom Vorgänger, Oktaven
  *     werden so gewählt, dass der Ton am nächsten liegt; bei genauem Tritonus
- *     oben) und absolute Lage (c = C4/MIDI 60) mit \key-Vorzeichen.
+ *     oben) und absolute Lage wie in echtem LilyPond (c = C3/MIDI 48,
+ *     c' = C4/MIDI 60) mit \key-Vorzeichen.
  *   - \key <Tonart> \major|\minor setzt das Vorzeichenschema (Quintenzirkel,
  *     natürlich Moll); explizite Vorzeichen (cis/ces/cen bzw. ^ _ =) gelten
  *     bis zum Taktende.
@@ -33,10 +34,12 @@
 
 import { fitPitchesToRange, midiPitchToVeeh, midiNoteName } from './midi.js';
 import { keyFifths, keyAlterMap } from './abc.js';
+import { normalizeScore, metersFromLabels } from './score.js';
 
 // Diatonische Stufe innerhalb der Oktave (C = 0 … B = 6) und halbtönige
 // Abstand der natürlichen Stufen (C-Dur-Lager).
 const LETTER_STEP = { c: 0, d: 1, e: 2, f: 3, g: 4, a: 5, b: 6 };
+const DEGREE_LETTER = ['c', 'd', 'e', 'f', 'g', 'a', 'b'];
 const STEP_SEMI = [0, 2, 4, 5, 7, 9, 11];
 
 /** Diatonische Stufe (kann negativ sein) → Halbtöne (natürlich, C-Lager;
@@ -69,7 +72,7 @@ const SKIP_BLOCK_CMDS = new Set([
  */
 export function lilypondToMelody(text, opts = {}) {
   const { voice = null, voice2 = null, shift = null, min = null, max = null,
-    firstBar = 1, bars = null } = opts;
+    firstBar = 1, bars = null, raw = false } = opts;
 
   // Block-Kommentare %{ … %} und Zeilenkommentare entfernen
   const clean = String(text).replace(/%\{[\s\S]*?%\}/g, '')
@@ -77,7 +80,7 @@ export function lilypondToMelody(text, opts = {}) {
   const titleM = /title\s*=\s*"([^"]*)"/.exec(clean);
 
   // Globaler Zustand (alle Stimmen gemeinsam)
-  const cfg = { keyMap: {}, curBpb: 4, meters: [] };
+  const cfg = { keyMap: {}, curBpb: 4, meters: [], fifths: null, tempoBpm: null };
   const states = new Map(); // id → state
   let nextVoiceId = 1;
 
@@ -212,7 +215,9 @@ export function lilypondToMelody(text, opts = {}) {
       while (d < -6) { step += 7; d += 12; }
       step += 7 * nt.marks;
     } else {
-      step = (4 + nt.marks) * 7 + LETTER_STEP[nt.letter];
+      // Absolute Lage wie in echtem LilyPond: c = C3 (MIDI 48), c' = C4
+      // (mittleres C, MIDI 60) – jedes ' hebt eine Oktave, jedes , senkt.
+      step = (3 + nt.marks) * 7 + LETTER_STEP[nt.letter];
     }
     const memKey = nt.letter + Math.floor(step / 7);
     let eff;
@@ -220,10 +225,15 @@ export function lilypondToMelody(text, opts = {}) {
     else eff = st.accidental[memKey] ?? cfg.keyMap[nt.letter]
       ?? cfg.keyMap[nt.letter.toUpperCase()] ?? 0;
     const midi = stepToSemi(step) + eff;
+    // Notations-Schreibweise für den Roh-Pfad (IR): Grad-Buchstabe +
+    // Oktave + effektives Vorzeichen. floor(step/7) ist die wissenschaft-
+    // liche Oktavzahl (Stufe 28 = C4 = MIDI 60, s. stepToSemi).
+    const oct = Math.floor(step / 7);
+    const spell = { step: DEGREE_LETTER[step - oct * 7], alter: eff, octave: oct };
     // Vorgänger-Merkpunkt nur in der relativen Lage pflegen (absolute Töne
     // dürfen keine Verkettkette erzeugen)
     if (st.rel) st.rel = { step, semi: midi };
-    return midi;
+    return { midi, spell };
   };
 
   // Dauer eines Notentokens in Schlägen (Tuplet-Faktor inklusive)
@@ -276,7 +286,8 @@ export function lilypondToMelody(text, opts = {}) {
           if (nxt && nxt.t === 'note') {
             const nt = parseNoteTok(nxt.v);
             if (nt && LETTER_STEP[nt.letter] !== undefined) {
-              const step = (4 + nt.marks) * 7 + LETTER_STEP[nt.letter];
+              // Anker in absoluter Lage deuten (c' = C4/MIDI 60, s. notePitch)
+              const step = (3 + nt.marks) * 7 + LETTER_STEP[nt.letter];
               st.rel = { step, semi: stepToSemi(step) + nt.acc };
               i++;
             }
@@ -293,7 +304,8 @@ export function lilypondToMelody(text, opts = {}) {
             if (km.acc > 0) spec += '#'.repeat(km.acc);
             else if (km.acc < 0) spec += 'b'.repeat(-km.acc);
             if (/^minor$/.test(mode)) spec += 'm';
-            cfg.keyMap = keyAlterMap(keyFifths(spec));
+            cfg.fifths = keyFifths(spec);
+            cfg.keyMap = keyAlterMap(cfg.fifths);
             i += 2;
           }
           continue;
@@ -326,10 +338,28 @@ export function lilypondToMelody(text, opts = {}) {
           if (blk) i = blk.end;
           continue;
         }
-        continue; // übrige Commands (\version, \tempo, \bar, Deko …) ignorieren
+        if (tk.v === 'tempo') {
+          // \tempo <Zahl> bzw. \tempo <Notendauer> = <Zahl> (= wird vom
+          // Tokenizer übersprungen): die letzte Zahl im Folgescan ist die BPM.
+          // Ende auch am nächsten Command – sonst fräße „\tempo 4 = 120
+          // \time 3/4" die Taktart-Zahlen als Tempo auf.
+          for (let k = i + 1; k < Math.min(i + 7, toks.length); k++) {
+            if (toks[k].t === 'num') cfg.tempoBpm = Number(toks[k].v);
+            if (toks[k].t === 'note' || toks[k].t === 'bar' || toks[k].t === 'cmd') break;
+          }
+          continue;
+        }
+        continue; // übrige Commands (\version, \bar, Deko …) ignorieren
       }
 
       if (tk.t === 'bar') {
+        // Gebundener Ton über den Taktstrich: den Strich verschlucken (kein
+        // Auffüllen, keine Grenze) – der gebundene Ton läuft in den nächsten
+        // Takt weiter. Das Vorzeichen-Gedächtnis endet wie sonst mit dem Takt.
+        if (st.tiePending) {
+          st.accidental = {};
+          continue;
+        }
         // Taktstrich: nur einen wirklich unvollständigen Takt (Noten schon
         // begonnen, Ende vor der Taktlänge) mit PAUSE auffüllen; volle Takte
         // (t == Grenze) bleiben unberührt.
@@ -355,20 +385,42 @@ export function lilypondToMelody(text, opts = {}) {
           inner.push(m[0]);
           pos += m[0].length;
         }
-        let durMult = 1;
+        // Explizite Dauer hinter </…> = absoluter Notenwert (Viertel-
+        // Bezugsgröße), nicht Vielfaches der überkommenen Dauer; ohne
+        // Angabe gilt die überkommene Dauer (wie bei Einzelnoten).
+        let chordDurN = 0;
         const nxt = toks[i + 1];
-        if (nxt && nxt.t === 'num') { durMult = 4 / Number(nxt.v); i++; }
+        if (nxt && nxt.t === 'num') { chordDurN = Number(nxt.v); i++; }
         const onset = round6(st.t);
+        // Gebundener Akkord: der ganze Akkord ist Fortsetzung des
+        // Vorgängers – ein Onset entfällt, die Haltezeit wächst um die
+        // Akkorddauer (alle Töne teilen sie).
+        if (st.tiePending) {
+          st.tiePending = false;
+          let beats = 0;
+          for (const tok of inner) {
+            const nt0 = parseNoteTok(tok);
+            if (!nt0) continue;
+            const nt = chordDurN > 0 ? { ...nt0, durN: chordDurN } : nt0;
+            notePitch(st, nt); // Vorzeichen-Gedächtnis/Lage wie sonst pflegen
+            if (!beats) beats = noteBeats(st, nt, 1, factor);
+          }
+          st.t = round6(st.t + beats);
+          autoBar(st);
+          continue;
+        }
         inner.forEach((tok, ni) => {
-          const nt = parseNoteTok(tok);
-          if (!nt) return;
-          const beats = noteBeats(st, nt, durMult, factor);
-          if (st.tiePending) { st.tiePending = false; st.t = round6(st.t + beats); return; }
+          const nt0 = parseNoteTok(tok);
+          if (!nt0) return;
+          const nt = chordDurN > 0 ? { ...nt0, durN: chordDurN } : nt0;
+          const beats = noteBeats(st, nt, 1, factor);
           if (ni === 0) {
-            st.events.push([onset, notePitch(st, nt), false]);
+            const np = notePitch(st, nt);
+            st.events.push([onset, np.midi, false, np.spell]);
             st.t = round6(st.t + beats);
           } else {
-            st.events.push([onset, notePitch(st, nt), true]);
+            const np = notePitch(st, nt);
+            st.events.push([onset, np.midi, true, np.spell]);
           }
         });
         autoBar(st);
@@ -403,7 +455,8 @@ export function lilypondToMelody(text, opts = {}) {
           autoBar(st);
           continue;
         }
-        st.events.push([round6(st.t), notePitch(st, nt), false]);
+        const np = notePitch(st, nt);
+        st.events.push([round6(st.t), np.midi, false, np.spell]);
         st.t = round6(st.t + beats);
         autoBar(st);
         continue;
@@ -451,6 +504,56 @@ export function lilypondToMelody(text, opts = {}) {
   const t1 = st.barBeats[Math.min(fb - 1 + nb, fileMeasures)] ?? st.t;
   if (t1 - t0 < 1e-9) throw new Error(`keine Takte ab ${fb}`);
   const events = st.events.filter((e) => e[0] >= t0 - 1e-9 && e[0] < t1 - 1e-9);
+
+  // Roh-Fassung für den Dolmetscher (opts.raw): kein Harfen-Umfang-Fit,
+  // keine Veeh-Namen – die gesliceten Events gehen unverändert ins neutrale
+  // Score-Modell (score.js). Pausen bleiben midi:null-Events, Akkordtöne
+  // tragen dur=0 + chord. meta führt Titel, Tonart, Taktarten und Tempo.
+  if (raw) {
+    const v2Id = voice2 !== null && voice2 !== undefined && voice2 !== '' ? String(voice2) : null;
+    const chosen = [{ id: selId, stv: st }];
+    if (v2Id && v2Id !== selId && states.has(v2Id)) {
+      chosen.push({ id: v2Id, stv: states.get(v2Id) });
+    }
+    const toEvents = (stv) => {
+      const evs = stv.events
+        .filter((e) => e[0] >= t0 - 1e-9 && e[0] < t1 - 1e-9)
+        .sort((a, b) => a[0] - b[0]);
+      const out = [];
+      for (let i = 0; i < evs.length; i++) {
+        const [tt, p, isChord, spell] = evs[i];
+        // Dauer bis zum nächsten Onset – Akkordtöne teilen ihren Onset
+        let j = i + 1;
+        while (j < evs.length && evs[j][2]) j++;
+        const nxt = j < evs.length ? evs[j][0] : t1;
+        const beats = round6(nxt - tt);
+        out.push(p === null
+          ? { t: round6(tt - t0), dur: beats, midi: null }
+          : { t: round6(tt - t0), dur: isChord ? 0 : beats, midi: p,
+            chord: !!isChord, ...(spell || {}) });
+      }
+      return out;
+    };
+    const irVoices = chosen.map(({ id, stv }, vi) => ({
+      id: String(vi),
+      name: `Stimme ${id}`,
+      events: toEvents(stv),
+    }));
+    const meta = { meters: metersFromLabels(st.meters.length ? st.meters : cfg.meters) };
+    if (cfg.fifths !== null) meta.keyFifths = cfg.fifths;
+    if (cfg.tempoBpm !== null) meta.tempoBpm = cfg.tempoBpm;
+    if (titleM) meta.title = titleM[1];
+    const info = {
+      kind: 'lilypond',
+      note: `LilyPond ${titleM ? `„${titleM[1]}“ • ` : ''}Stimme ${selId}`
+        + (chosen.length > 1 ? ` + Stimme ${chosen[1].id}` : '')
+        + (fb > 1 ? ` • Takte ${fb}–${fb + nb - 1}` : ''),
+      voice: selId,
+      voice2: chosen.length > 1 ? chosen[1].id : null,
+      twoVoices: chosen.length > 1,
+    };
+    return { score: normalizeScore({ meta, voices: irVoices }), info };
+  }
 
   // --- Zwei Stimmen auf einem Blatt (Optional, voice2): gemeinsame
   // Zeitachse über t (Onset in Schlägen ab Ausschnitt-Anfang), voice = 0|1;

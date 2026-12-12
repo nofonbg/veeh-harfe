@@ -2,14 +2,19 @@
  * ABC-Notation-Parser → Veeh-Melodie (ES-Modul, keine Abhängigkeiten).
  *
  * Praktischer Teilmenge-Parser (ABCN 2.1):
- *   - Kopfzeilen: X (Referenz), T (Titel), L (Standardnote), M (Taktart),
- *     K (Tonart), Q (Tempo), V (Stimme) – sowie Inline-Angaben [K:..],
- *     [M:..], [L:..] im Notentext.
+ *   - Kopfzeilen: X (Referenz), T (Titel), L (Standardnote, Default 1/8),
+ *     M (Taktart), K (Tonart), Q (Tempo), V (Stimme) – sowie Inline-Angaben
+ *     [K:..], [M:..], [L:..] im Notentext.
  *   - Töne: Großbuchstaben C..B = C4–B4 (MIDI 60–71), Kleinbuchstaben
  *     c..g = C5–G5 (72–79), a/b = A5/B5 (81/83); Kommas senken, Apostrophe
  *     erheben eine Oktave (C' = c). Vorzeichen: ^ sharp, _ flat, = natural,
  *     ^^ / __ Doppelt-Vorzeichen (Gültigkeit bis zum Taktende).
  *   - Pausen: z (Normal), Z (ganzer Takt), x (still), y (unsichtbar).
+ *   - Dauern (ABC-Standard): Ganzzahl N vervielfacht die Standardnote
+ *     (C2 = doppelt so lang, mit L:1/4 eine Halbe), „/N" teilt sie
+ *     (C/2 = halb so lang, mit L:1/4 eine Achtel), Bruchform "N/M" ist
+ *     das Verhältnis (C3/2 = Punktnote; auch Legacy-Schreibweise früherer
+ *     App-Dateien).
  *   - Akkorde [ce] bzw. [ce]2: erster Ton trägt die Dauer, weitere = 0.
  *     Eine Stimme mit Akkorden erscheint zusätzlich als abgeleitete
  *     Stimmen „<id>↑“ (Oberstimme: einfache Töne + erster Akkordton) und
@@ -37,6 +42,7 @@
  */
 
 import { fitPitchesToRange, midiPitchToVeeh, midiNoteName } from './midi.js';
+import { metersFromLabels, normalizeScore } from './score.js';
 
 // Grundtonhöhen (MIDI): Großbuchstaben = Oktave 4, Kleinbuchstaben = 5/6.
 const LETTER_MIDI = {
@@ -106,9 +112,9 @@ export function keyAlterMap(fifths) {
 /** L:-Wert ("1/4", "1/8" …) → Schläge (Viertel) einer Standardnote. */
 function lengthUnitBeats(spec) {
   const m = /^(\d+)\s*\/\s*(\d+)$/.exec(String(spec).trim());
-  if (!m) return 1; // ABC-Standard: 1/4
+  if (!m) return 0.5; // ABC-Standard ohne L:-Feld: Achtel (1/8)
   const num = Number(m[1]), den = Number(m[2]);
-  if (!(num > 0 && den > 0)) return 1;
+  if (!(num > 0 && den > 0)) return 0.5;
   return (num / den) * 4;
 }
 
@@ -124,11 +130,25 @@ function meterBeats(spec) {
   return (bn * 4) / bt;
 }
 
-/** Dauer-Angabe ("2", "3/2") → Multiplikator. */
+/**
+ * Dauer-Angabe → Multiplikator der Standardnote (L:-Wert). ABC-Standard
+ * (ABCN 2.1, abcjs):
+ *   - Ganzzahl N vervielfacht die Länge: "2" → 2 (C2 = doppelt so lang,
+ *     mit L:1/4 eine Halbe), "4" → 4 (C4) …
+ *   - Slash-Form "/N" teilt die Länge: "/2" → 1/2 (C/2 = halb so lang,
+ *     mit L:1/4 eine Achtel); der Zahl kann fehlen: "/" ≡ "/2"
+ *   - Bruch-Form "N/M" (ohne führenden Slash) → N/M (C3/2 = Punktnote;
+ *     deckt sich mit der Legacy-Schreibweise früherer App-Dateien).
+ */
 function durationMult(spec) {
-  const parts = String(spec).split('/').map((x) => Number(x.trim()));
-  if (parts.some((n) => !Number.isFinite(n))) return 1;
-  return parts.length === 2 && parts[1] ? parts[0] / parts[1] : parts[0];
+  const s = String(spec).trim();
+  let m = /^\/\s*(\d*)$/.exec(s); // "/N" (oder "/") → Länge / N (ABC-Standard)
+  if (m) return m[1] ? 1 / Number(m[1]) : 0.5;
+  m = /^(\d+)\s*\/\s*(\d+)$/.exec(s); // "N/M" → Verhältnis (Punkt/Legacy)
+  if (m) return Number(m[1]) / Number(m[2]);
+  m = /^(\d+)$/.exec(s); // "N" → ABC-Standard: Länge × N
+  if (m) return Number(m[1]);
+  return 1;
 }
 
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -145,7 +165,7 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
  */
 export function abcToMelody(text, opts = {}) {
   const { voice = null, voice2 = null, shift = null, min = null, max = null,
-    firstBar = 1, bars = null } = opts;
+    firstBar = 1, bars = null, raw = false } = opts;
   const lines = String(text).split(/\r?\n/);
 
   // Notentext endet an der ersten leeren Zeile (Zusatzblöcke ignorieren)
@@ -155,7 +175,7 @@ export function abcToMelody(text, opts = {}) {
   }
 
   // Globaler Zustand (alle Stimmen gemeinsam): Tempo-Definitionen
-  const cfg = { unitBeats: 1, keyMap: {}, curBpb: 4, meters: [] };
+  const cfg = { unitBeats: 0.5, keyMap: {}, curBpb: 4, meters: [], fifths: null, tempoBpm: null };
   const title = [];
   const voices = new Map(); // id → { id, name }
 
@@ -205,19 +225,26 @@ export function abcToMelody(text, opts = {}) {
     }
     let mult = 1;
     if (!noDuration) {
-      const dm = /^(\d+(?:\s*\/\s*\d+)?)/.exec(tok.slice(i));
-      if (dm) { mult = durationMult(dm[1]); i += dm[1].length; }
+      // "N" (vervielfacht, Standard), "/N" bzw. "/" (teilt, Standard) oder
+      // "N/M" (Verhältnis – Punkt-/Legacy-Schreibweise)
+      const dm = /^(?:\/\s*\d*|\d+(?:\s*\/\s*\d+)?)/.exec(tok.slice(i));
+      if (dm) { mult = durationMult(dm[0]); i += dm[0].length; }
     }
     const key = letter + (oct > 0 ? "'".repeat(oct) : ','.repeat(-oct));
     const eff = alter !== null ? alter
       : (st.accidental[key] ?? cfg.keyMap[letter] ?? cfg.keyMap[letter.toUpperCase()] ?? 0);
     if (alter !== null) st.accidental[key] = alter;
-    return { midi: LETTER_MIDI[letter] + oct * 12 + eff, mult, end: i };
+    // Notations-Schreibweise für den Roh-Pfad (IR): Buchstabe + Oktavmarken
+    // + effektives Vorzeichen. Oktavzahl wie MusicXML: Großbuchstaben C–B =
+    // Oktave 4 (MIDI 60–71), Kleinbuchstaben c–b = Oktave 5 (MIDI 72–83).
+    const baseOct = (letter >= 'A' && letter <= 'Z') ? 4 : 5;
+    const spell = { step: letter.toLowerCase(), alter: eff, octave: baseOct + oct };
+    return { midi: LETTER_MIDI[letter] + oct * 12 + eff, mult, end: i, spell };
   };
 
   const pushNote = (parsed, isChord, st) => {
     const beats = parsed.mult * cfg.unitBeats * st.factor;
-    st.events.push([round6(st.t), parsed.midi, isChord]);
+    st.events.push([round6(st.t), parsed.midi, isChord, parsed.spell]);
     if (!isChord) st.t = round6(st.t + beats);
   };
 
@@ -233,8 +260,8 @@ export function abcToMelody(text, opts = {}) {
       if (j >= tok.length || !(tok[j] in LETTER_MIDI)) break;
       j++;
       while (j < tok.length && (tok[j] === ',' || tok[j] === "'")) j++;
-      const dm = /^(\d+(?:\s*\/\s*\d+)?)/.exec(tok.slice(j));
-      if (dm) j += dm[1].length;
+      const dm = /^(?:\/\s*\d*|\d+(?:\s*\/\s*\d+)?)/.exec(tok.slice(j));
+      if (dm) j += dm[0].length;
       out.push(tok.slice(i, j));
       i = j;
     }
@@ -243,6 +270,14 @@ export function abcToMelody(text, opts = {}) {
   };
 
   const applyBar = (st) => {
+    // Gebundener Ton über den Taktstrich: kein Auffüllen, keine Grenze –
+    // der Strich wird verschluckt und der gebundene Ton läuft in den
+    // nächsten Takt weiter (sein Onset zählt bis zum Ende). Das Vorzeichen-
+    // Gedächtnis endet wie sonst mit dem (geschluckten) Takt.
+    if (st.tiePending) {
+      st.accidental = {};
+      return;
+    }
     // Taktende: kurzen Takt bis zur Taktlänge auffüllen (wie MusicXML)
     if (st.t < st.measureStart + cfg.curBpb - 1e-9) {
       st.events.push([round6(st.t), null, false]);
@@ -269,12 +304,14 @@ export function abcToMelody(text, opts = {}) {
     const tokens = s.match(/\[[^\]]*\]|[^[\s]+/g) || [];
     for (let ti = 0; ti < tokens.length; ti++) {
       const raw = tokens[ti];
-      // Inline-Felder [K:..] [M:..] [L:..]
+      // Inline-Felder [K:..] [M:..] [L:..] – zwischen Feldbuchstabe und
+      // Doppelpunkt kann Leerzeichen stehen, weil der Zeilen-Tokenizer jeden
+      // ":" zu " : " expandiert (auch innerhalb der Klammern).
       if (raw.startsWith('[') && raw.endsWith(']')) {
         const inner = raw.slice(1, -1);
-        const km = /^\s*[Kk]:\s*(.+)$/.exec(inner);
-        if (km) { cfg.keyMap = keyAlterMap(keyFifths(km[1])); continue; }
-        const mm = /^\s*[Mm]:\s*(.+)$/.exec(inner);
+        const km = /^\s*[Kk]\s*:\s*(.+)$/.exec(inner);
+        if (km) { cfg.keyMap = keyAlterMap(keyFifths(km[1])); cfg.fifths = keyFifths(km[1]); continue; }
+        const mm = /^\s*[Mm]\s*:\s*(.+)$/.exec(inner);
         if (mm) {
           cfg.curBpb = meterBeats(mm[1]);
           const label = mm[1].trim();
@@ -282,16 +319,42 @@ export function abcToMelody(text, opts = {}) {
           if (label && !st.meters.includes(label)) st.meters.push(label);
           continue;
         }
-        const lm = /^\s*[Ll]:\s*(.+)$/.exec(inner);
+        const lm = /^\s*[Ll]\s*:\s*(.+)$/.exec(inner);
         if (lm) { cfg.unitBeats = lengthUnitBeats(lm[1]); continue; }
-        if (/^\s*[A-Za-z]:/.test(inner)) continue; // unbekanntes Inline-Feld
+        if (/^\s*[A-Za-z]\s*:/.test(inner)) continue; // unbekanntes Inline-Feld
         // Akkord: Notennamen ohne Leerzeichen direkt hintereinander
         // ([ce] = c+e, [^c_e] …); der erste Ton trägt die Dauer (auch
         // außerhalb der Klammer: [ce]2), weitere = Akkordtöne (beats 0).
+        // Ein Bindungs-Suffix hinter der Dauer ([ce]2- bzw. [ce]2~) gilt
+        // für den ganzen Akkord.
         let mult = null;
+        let tieSuffix = false;
         const nxt = tokens[ti + 1];
-        if (nxt && /^\d+(?:\s*\/\s*\d+)?$/.test(nxt)) { mult = durationMult(nxt); ti++; }
+        const dmatch = nxt && /^(?:\/\s*\d+|\d+(?:\s*\/\s*\d+)?)([~-]?)$/.exec(nxt);
+        if (dmatch) {
+          mult = durationMult(dmatch[0].replace(/[~-]$/, ''));
+          tieSuffix = !!dmatch[1];
+          ti++;
+        }
         const onset = round6(st.t); // alle Akkordtöne teilen den Onset des ersten
+        // Gebundener Akkord: der ganze Akkord ist Fortsetzung des Vorgängers
+        // – kein eigener Onset, die Haltezeit wächst um seine Dauer. (Der
+        // Bindungs-Suffix eines VORGÄNGERS setzt tiePending; das eigene
+        // Suffix wirkt erst NACH diesem Akkord – s. unten.)
+        if (st.tiePending) {
+          st.tiePending = false;
+          let beats = 0;
+          let pos2 = 0;
+          while (pos2 < inner.length && !beats) {
+            const r2 = parseNoteToken(inner.slice(pos2), st, true);
+            if (!r2) { pos2++; continue; }
+            pos2 += r2.end;
+            if (mult !== null) r2.mult *= mult;
+            beats = r2.mult * cfg.unitBeats * st.factor;
+          }
+          st.t = round6(st.t + beats);
+          continue;
+        }
         let pos = 0;
         let ni = 0;
         while (pos < inner.length) {
@@ -300,9 +363,10 @@ export function abcToMelody(text, opts = {}) {
           pos += r.end; // end ist relativ zum slices-Anfang
           if (mult !== null) r.mult *= mult;
           if (ni === 0) pushNote(r, false, st);
-          else st.events.push([onset, r.midi, true]);
+          else st.events.push([onset, r.midi, true, r.spell]);
           ni++;
         }
+        if (tieSuffix) st.tiePending = true; // [-|~] hinter der Dauer: Bindung
         continue;
       }
       // Triolen-Gruppe: (3 … ) – Faktor 2/3 für enthaltene Noten
@@ -331,8 +395,8 @@ export function abcToMelody(text, opts = {}) {
           st.t = round6(st.measureStart + cfg.curBpb);
           continue;
         }
-        const m = /^([zZxYy])(\d+(?:\s*\/\s*\d+)?)/.exec(raw);
-        const mult = m ? durationMult(m[2]) : 1;
+        const m = /^([zZxYy])(?:\/\s*\d+|\d+(?:\s*\/\s*\d+)?|\d*)/.exec(raw);
+        const mult = m ? durationMult(m[0].slice(1)) : 1;
         st.events.push([round6(st.t), null, false]);
         st.t = round6(st.t + mult * cfg.unitBeats * st.factor);
         continue;
@@ -345,7 +409,9 @@ export function abcToMelody(text, opts = {}) {
       // sein Onset entfällt, die Haltezeit des ersten Tones wächst.
       // Namen ohne Leerzeichen ("ABcd") werden vorab als Einzelnoten
       // zerlegt; die Bindung gilt nur für die Gruppen-Grenzen.
-      if (/^[A-Ga-g]/.test(raw) || raw.includes('-')) {
+      // Vorangestelltes Vorzeichen (=^_) gehört zum Ton ("^c2" = Cis) –
+      // ohne diese Option fielen solche Tokens hier still durch.
+      if (/^[=^_A-Ga-g]/.test(raw) || raw.includes('-')) {
         const groups = raw.split('-');
         groups.forEach((group, gi) => {
           const runs = group ? splitNoteRun(group) : [];
@@ -420,8 +486,14 @@ export function abcToMelody(text, opts = {}) {
         cfg.curBpb = meterBeats(val);
         const label = val.trim();
         if (label && !cfg.meters.includes(label)) cfg.meters.push(label);
-      } else if (key === 'K') cfg.keyMap = keyAlterMap(keyFifths(val));
-      // X (Referenz), Q/R/U/W/S …: für die Melodie ohne Bedeutung
+      } else if (key === 'K') { cfg.keyMap = keyAlterMap(keyFifths(val)); cfg.fifths = keyFifths(val); }
+      else if (key === 'Q') {
+        // Tempo für den Roh-Pfad: „Q:1/4=120", „Q:C=60" oder „Q:120" –
+        // die Zahl hinter "=" (sonst die erste Zahl im Feld)
+        const tm = /=\s*(\d+(?:\.\d+)?)/.exec(val) || /^\s*(\d+(?:\.\d+)?)/.exec(val);
+        if (tm) cfg.tempoBpm = Number(tm[1]);
+      }
+      // X (Referenz), R/U/W/S …: für die Melodie ohne Bedeutung
       continue;
     }
     parseBodyLine(lines[li], getState(currentVoice));
@@ -508,6 +580,61 @@ export function abcToMelody(text, opts = {}) {
   const t1 = st.barBeats[Math.min(fb - 1 + nb, fileMeasures)] ?? st.t;
   if (t1 - t0 < 1e-9) throw new Error(`keine Takte ab ${fb}`);
   const events = st.events.filter((e) => e[0] >= t0 - 1e-9 && e[0] < t1 - 1e-9);
+
+  // Roh-Fassung für den Dolmetscher (opts.raw): kein Harfen-Umfang-Fit,
+  // keine Veeh-Namen – die gesliceten Events gehen unverändert ins neutrale
+  // Score-Modell (score.js). Pausen bleiben midi:null-Events (die Zeit-
+  // achse trägt ihre Länge), Akkordtöne tragen dur=0 + chord. meta führt
+  // Titel, Tonart, Taktarten und Tempo aus den Kopfzeilen.
+  if (raw) {
+    const v2Id = voice2 !== null && voice2 !== undefined && voice2 !== '' ? String(voice2) : null;
+    const chosen = [{ id: selId, stv: st }];
+    if (v2Id && v2Id !== selId && states.has(v2Id)) {
+      chosen.push({ id: v2Id, stv: states.get(v2Id) });
+    }
+    const toEvents = (stv) => {
+      const evs = stv.events
+        .filter((e) => e[0] >= t0 - 1e-9 && e[0] < t1 - 1e-9)
+        .sort((a, b) => a[0] - b[0]);
+      const out = [];
+      for (let i = 0; i < evs.length; i++) {
+        const [tt, p, isChord, spell] = evs[i];
+        // Dauer bis zum nächsten Onset – Akkordtöne teilen ihren Onset
+        let j = i + 1;
+        while (j < evs.length && evs[j][2]) j++;
+        const nxt = j < evs.length ? evs[j][0] : t1;
+        const beats = round6(nxt - tt);
+        out.push(p === null
+          ? { t: round6(tt - t0), dur: beats, midi: null }
+          : { t: round6(tt - t0), dur: isChord ? 0 : beats, midi: p,
+            chord: !!isChord, ...(spell || {}) });
+      }
+      return out;
+    };
+    const nameOf = (id) => {
+      const vm = voices.get(id);
+      return (vm && vm.name) || '';
+    };
+    const irVoices = chosen.map(({ id, stv }, vi) => ({
+      id: String(vi),
+      name: nameOf(id),
+      events: toEvents(stv),
+    }));
+    const meta = { meters: metersFromLabels(cfg.meters) };
+    if (cfg.fifths !== null) meta.keyFifths = cfg.fifths;
+    if (cfg.tempoBpm !== null) meta.tempoBpm = cfg.tempoBpm;
+    if (title[0]) meta.title = title[0];
+    const info = {
+      kind: 'abc',
+      note: `ABC ${title[0] ? `„${title[0]}“ • ` : ''}Stimme ${selId}`
+        + (chosen.length > 1 ? ` + Stimme ${chosen[1].id}` : '')
+        + (fb > 1 ? ` • Takte ${fb}–${fb + nb - 1}` : ''),
+      voice: selId,
+      voice2: chosen.length > 1 ? chosen[1].id : null,
+      twoVoices: chosen.length > 1,
+    };
+    return { score: normalizeScore({ meta, voices: irVoices }), info };
+  }
 
   // --- Zwei Stimmen auf einem Blatt (Optional, voice2): beide Stimmen
   // laufen auf einer gemeinsamen Zeitachse – jeder Eintrag trägt t =

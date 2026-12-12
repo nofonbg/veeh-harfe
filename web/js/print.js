@@ -12,7 +12,7 @@
  * Druckdialog ("Als PDF speichern") liefert das PDF – keine Bibliothek.
  */
 
-import { generateVeehSvg, splitMelody } from './veeh.js?v=44';
+import { generateVeehSvg, splitMelody } from './veeh.js?v=68';
 
 export const STRINGS = 25;
 export const STRING_SPACING_MM = 11.5; // Saitenabstand in mm
@@ -30,7 +30,6 @@ export const PRINT_SVG = {
   dyQuarter: 30,
   bottomPad: 70,
   compactHeader: true,
-  barLabels: false,
 };
 export const PRINT_PAGE_MM = { w: 297, h: 210 }; // A4 quer
 export const PRINT_FIT_UNITS = Math.round(PRINT_PAGE_MM.h / MM_PER_UNIT); // 548

@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Veeh-Harfe – Vorlagen-Generator</title>
-  <link rel="stylesheet" href="css/style.css?v=34">
+  <title>Notations-Dolmetscher</title>
+  <link rel="stylesheet" href="css/style.css?v=42">
 </head>
 <body>
   <main>
     <div class="layout">
       <div class="col-input">
         <!-- Layout „Karten": Reihenfolge oben → unten: Datei, Optionen,
-             Wiedergabe & Export – Workflow-Reihenfolge: erst eine Datei
-             laden, dann die Einstellungen, dann Abspielen/Export. Die
-             Datei-Box wächst nicht mehr mit der Vorschau-Höhe mit. -->
+             Blatt-Bearbeitung, Wiedergabe & Export – Workflow-Reihenfolge:
+             erst eine Datei laden, dann die Einstellungen; die
+             Blatt-Bearbeitung (Textblöcke/Linien direkt im Blatt der
+             Vorschau rechts) steht vor dem Abspielen/Export, damit die
+             Werkzeuge näher am bearbeiteten Blatt sitzen. Die Datei-Box
+             wächst nicht mehr mit der Vorschau-Höhe mit. -->
         <section class="card">
           <h2 class="card-title">Datei</h2>
           <div id="dropzone" class="ants-on">
@@ -48,9 +51,8 @@
 
           <section id="convertControls">
             <button id="convertBtn" type="button">Stimmen, Kanäle &amp; Takte …</button>
-            <span class="hint">Wahl der Hand-Stimmen (Kanäle bzw. Stimmen für
-              rechte und linke Hand) und des Taktbereichs – im Dialog,
-              Änderungen wirken sofort</span>
+            <span class="hint">Hand-Stimmen (Kanäle bzw. Stimmen), Taktbereich
+              und zweite Stimme – im Dialog, Änderungen wirken sofort</span>
           </section>
 
           <section id="shiftControls">
@@ -74,11 +76,36 @@
         </section>
 
         <section class="card">
+          <h2 class="card-title">Blatt-Bearbeitung</h2>
+          <section id="sheetEditControls">
+            <button id="editTextBtn" type="button"
+                    title="Freie Textblöcke platzieren (Liedtext, „beim 1. Mal“ …)">Aa Text</button>
+            <button id="editLineBtn" type="button"
+                    title="Linien/Klammern zeichnen – Punkt für Punkt klicken">╱ Linie</button>
+            <button id="editDoneBtn" type="button" hidden>Fertig</button>
+            <button id="editDelBtn" type="button" hidden>Löschen</button>
+            <span id="editHint" class="hint">Werkzeug wählen, dann ins Blatt klicken –
+              Textblöcke und Linien (Klammern) frei platzieren.</span>
+          </section>
+        </section>
+
+        <section class="card">
           <h2 class="card-title">Wiedergabe &amp; Export</h2>
           <section id="playControls">
             <button id="playBtn" type="button">▶ Abspielen</button>
-            <button id="printBtn" type="button">💾 Als PDF speichern</button>
             <label>Tempo: <input type="number" id="bpm" value="120" min="20" max="300"> BPM</label>
+            <button id="printBtn" type="button">💾 Exportieren</button>
+            <button id="notationBtn" type="button" hidden
+                    title="Notationstext bearbeiten (ABC/MusicXML/LilyPond)">✎ Notation</button>
+            <label>Ziel:
+              <select id="exportTarget">
+                <option value="veeh">Veeh-Harfe (PDF)</option>
+                <option value="abc">ABC-Notation</option>
+                <option value="musicxml">MusicXML</option>
+                <option value="midi">MIDI-Datei</option>
+                <option value="lilypond">LilyPond-Text</option>
+              </select>
+            </label>
           </section>
         </section>
       </div>
@@ -87,7 +114,7 @@
         <!-- Layout A „Karten": Titel kompakt über der Vorschau; die linke
              Karten-Spalte beginnt bündig an der oberen Seite -->
         <div class="page-title">
-          <h1>Veeh-Harfe Vorlagen-Generator</h1>
+          <h1>Notations-Dolmetscher</h1>
           <p class="tagline">Datei hochladen → analysieren → Veeh-Blatt</p>
         </div>
         <section id="preview" aria-label="Notenblatt-Vorschau"></section>
@@ -126,65 +153,156 @@
     </div>
   </div>
 
-  <!-- Dialog: Hand-Stimmen (Kanäle/Stimmen) und Taktbereich – die
-       Wahlgruppen, die bisher als Karten unter „Optionen" standen. Die
-       IDs bleiben gleich, daher binden die bestehenden Änderung-Listener
-       in app.js unverändert; Änderungen konvertieren sofort. -->
+  <!-- Blatt-Bearbeitung: Dialog für einen freien Text-Block (mehrzeilig –
+       Liedtext oder Klammer-Beschriftung wie „beim 1. Mal") -->
+  <div id="ovTextDialog" class="dialog-backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ovTextDialogTitle">
+      <h3 id="ovTextDialogTitle">Text-Block</h3>
+      <p class="dialog-sub">Jede Zeile wird einzeln gesetzt – Platz im Blatt per
+        Klick, Verschieben per Ziehen, Doppelklick bearbeitet den Text.</p>
+      <textarea id="ovTextContent" rows="5" spellcheck="false"
+                placeholder="z. B. Liedtext oder „beim 1. Mal“"></textarea>
+      <div class="dialog-actions">
+        <button id="ovTextCancelBtn" type="button" class="ghost">Abbrechen</button>
+        <button id="ovTextSaveBtn" type="button">Speichern</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dialog: Hand-Stimmen (Kanäle/Stimmen), zweite Stimme und Takt-
+       Bereich – zweispaltig: links die 1.-Stimme-Gruppen (je Dateityp
+       eine), rechts die zweite Stimme aus anderer Quelle und darunter
+       der Takt-Bereich („Ab Takt"/„Takte" einmal; „Ab Takt" immer
+       gerendert, ausgegraut wenn der geladene Typ es nicht kennt). Die
+       IDs der Bedienelemente bleiben gleich, daher binden die
+       bestehenden Änderung-Listener in app.js unverändert; Änderungen
+       konvertieren sofort. -->
   <div id="convertDialog" class="dialog-backdrop" hidden>
     <div class="dialog dialog-convert" role="dialog" aria-modal="true" aria-labelledby="convertDialogTitle">
       <h3 id="convertDialogTitle">Stimmen, Kanäle &amp; Takte</h3>
       <p class="dialog-sub">Wahl für das geladene Stück – Änderungen wirken sofort.</p>
 
-      <section id="midiControls">
-        <label>Takte: <input type="number" id="bars" value="10" min="1" max="200"></label>
-        <div class="voice-group" id="midiHandGroup">
-          <span class="voice-group-title">Kanäle für rechte und linke Hand</span>
-          <label>Rechte Hand (Melodie):
-            <select id="midiVoice"></select>
-          </label>
-          <label>Linke Hand (Begleitung):
-            <select id="midiVoice2"></select>
-          </label>
-        </div>
-        <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
-      </section>
+      <div class="convert-cols">
+        <div class="convert-col">
+          <h4 class="col-title">1. Stimme – nach Dateityp</h4>
 
-      <section id="msczControls">
-        <label>Staff (nur für mscz/mscx):
-          <select id="staff"></select>
-        </label>
-        <div class="bar-row">
-          <label>Ab Takt: <input type="number" id="firstBar" value="1" min="1"></label>
-          <label>Takte: <input type="number" id="msczBars" value="4" min="1" max="200"></label>
-        </div>
-      </section>
+          <section id="midiControls">
+            <span class="panel-title">MIDI-Datei (.mid/.midi)</span>
+            <div class="voice-group" id="midiHandGroup">
+              <span class="voice-group-title">Kanäle für rechte und linke Hand</span>
+              <label>Rechte Hand (Melodie):
+                <select id="midiVoice"></select>
+              </label>
+              <label>Linke Hand (Begleitung):
+                <select id="midiVoice2"></select>
+              </label>
+            </div>
+            <label id="topGroup"><input type="checkbox" id="top"> Oberstimme (alle Kanäle, höchste Tonhöhe)</label>
+          </section>
 
-      <section id="scoreControls">
-        <div class="voice-group">
-          <span class="voice-group-title">Stimmen für linke und rechte Hand</span>
-          <label>1. Stimme:
-            <select id="scoreVoice"></select>
-          </label>
-          <label>2. Stimme:
-            <select id="scoreVoice2"></select>
-          </label>
-        </div>
-        <div class="bar-row">
-          <label>Ab Takt:
-            <input type="number" id="scoreFirstBar" value="1" min="1">
-          </label>
-          <label>Takte:
-            <input type="number" id="scoreBars" min="1" placeholder="alle">
-          </label>
-        </div>
-      </section>
+          <section id="msczControls">
+            <span class="panel-title">MuseScore (.mscz/.mscx)</span>
+            <label>Staff:
+              <select id="staff"></select>
+            </label>
+          </section>
 
-      <section id="omrControls">
-        <!-- Hinweis zuerst, Feld darunter: erst erklären, was das Feld tut,
-             dann die Wahl selbst -->
-        <span class="hint">Vom OMR erkannte Taktzahl – Ändern begrenzt den Inhalt neu</span>
-        <label>Takte: <input type="number" id="omrBars" value="4" min="1" max="200"></label>
-      </section>
+          <section id="scoreControls">
+            <span class="panel-title">ABC / LilyPond (.abc/.ly/.ily)</span>
+            <div class="voice-group">
+              <span class="voice-group-title">Stimmen für linke und rechte Hand</span>
+              <label>1. Stimme:
+                <select id="scoreVoice"></select>
+              </label>
+              <label>2. Stimme:
+                <select id="scoreVoice2"></select>
+              </label>
+            </div>
+          </section>
+        </div>
+
+        <div class="convert-col">
+          <h4 class="col-title">2. Stimme – aus anderer Quelle</h4>
+
+          <!-- Zweite Stimme aus demselben OMR-/MusicXML-Ergebnis (ein anderer
+               Part der Seiten). Getrennt von „2. Stimme" bei ABC/LilyPond:
+               dort ist es die zweite Stimme EINER Datei, hier ein anderer
+               Part des bereits erkannten Ergebnisses. -->
+          <section id="voice2SameBox">
+            <span class="panel-title">Aus demselben Ergebnis – anderer Part</span>
+            <label>Part:
+              <select id="voice2Part"><option value="">– ohne –</option></select>
+            </label>
+            <span class="hint" id="voice2Hint"></span>
+          </section>
+
+          <!-- Zweite Stimme aus anderer Seite (Phase 2a): Seiten ankreuzen,
+               die als 2. Stimme dienen. Zuordnung automatisch über die
+               Raster-Signatur (gleiche Taktstruktur); die Seite verlässt dann
+               die 1.-Stimme-Reihenfolge. -->
+          <section id="voice2PageBox" hidden>
+            <span class="panel-title">Aus anderer Seite – demselben Ergebnis</span>
+            <div class="pgsel-list" id="voice2PageList"></div>
+            <span class="hint">Seiten ankreuzen, die als 2. Stimme dienen.
+              Gleiche Taktstruktur wird automatisch zugeordnet – die Seite
+              verlässt dann die 1.-Stimme-Reihenfolge.</span>
+          </section>
+
+          <!-- Zweite Stimme aus anderem Dokument (Phase 2b/2c): ein EIGENES
+               PDF/Bild (OMR über den Helper), MusicXML, MIDI, ABC, LilyPond
+               oder MuseScore. Die Seiten-Checkboxen wählen, welche Seiten als
+               2. Stimme dienen; Zuordnung über dieselbe Raster-Signatur wie
+               die Seiten-Wahl (merge.js matchDocPages), Versatz 0. -->
+          <section id="voice2DocBox">
+            <span class="panel-title">Aus anderem Dokument</span>
+            <div class="bar-row">
+              <button id="voice2DocPick" type="button">Dokument laden …</button>
+              <button id="voice2DocClear" type="button" hidden>Entfernen</button>
+            </div>
+            <input type="file" id="voice2DocFile" hidden
+                   accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.mid,.midi,.musicxml,.xml,.mxl,.abc,.abh,.ly,.ily,.mscz,.mscx,application/pdf,image/*,audio/midi">
+            <span class="hint" id="voice2DocName"></span>
+            <div id="voice2DocPagesBox" hidden>
+              <div class="pgsel-list" id="voice2DocPageList"></div>
+            </div>
+            <span class="hint" id="voice2DocInfo"></span>
+            <span class="hint">PDF/Bilder (per OMR-Helper), MusicXML (.musicxml/.mxl),
+              MIDI, ABC, LilyPond oder MuseScore (.mscz/.mscx) – als zweite
+              Stimme läuft die Haupt-Stimme der Datei. Seiten mit gleichem
+              Rhythmus-Gerüst wie eine 1.-Stimme-Seite werden automatisch
+              zugeordnet und gemergt (Versatz 0) – das Ergebnis ist ein
+              zweifarbiges Blatt (Stimme 1 rot, Stimme 2 blau).</span>
+          </section>
+
+          <!-- Takt-Bereich („Ab Takt" + „Takte"): einmalig sichtbar unter
+               der 2. Stimme – Gruppe „3. Bereich". Die sichtbaren Felder
+               führen die je-Typ-Felder in #cutFields (dort liegen die
+               Werte, die die Konvertierung liest; die Änderung-Listener
+               in app.js bounden unverändert über die IDs). „Ab Takt"
+               wird immer gerendert, aber ausgegraut, wenn der geladene
+               Typ es nicht kennt (MIDI, OMR). -->
+          <h4 class="col-title">3. Bereich</h4>
+          <section id="cutControls">
+            <div class="bar-row">
+              <label id="cutFirstLabel">Ab Takt:
+                <input type="number" id="cutFirstBar" value="1" min="1" disabled>
+              </label>
+              <label>Takte:
+                <input type="number" id="cutBars" value="10" min="1" max="200" disabled>
+              </label>
+            </div>
+            <span class="hint" id="cutHint"></span>
+            <div id="cutFields" hidden>
+              <input type="number" id="bars" value="10" min="1" max="200">
+              <input type="number" id="firstBar" value="1" min="1">
+              <input type="number" id="msczBars" value="4" min="1" max="200">
+              <input type="number" id="scoreFirstBar" value="1" min="1">
+              <input type="number" id="scoreBars" min="1" placeholder="alle">
+              <input type="number" id="omrBars" value="4" min="1" max="200">
+            </div>
+          </section>
+        </div>
+      </div>
 
       <div class="dialog-actions">
         <button id="convertCloseBtn" type="button">Schließen</button>
@@ -194,6 +312,6 @@
 
   <!-- PDF-Export-Bibliothek (einzige Vendor-Datei, keine weiteren Abhängigkeiten) -->
   <script src="js/vendor/jspdf.umd.min.js"></script>
-  <script type="module" src="js/app.js?v=51"></script>
+  <script type="module" src="js/app.js?v=81"></script>
 </body>
 </html>

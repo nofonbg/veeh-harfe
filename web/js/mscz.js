@@ -14,6 +14,7 @@
 import { extractByExtension } from './zip.js';
 import { parseXml, children, child, textOf } from './xml.js';
 import { midiPitchToVeeh, fitPitchesToRange, midiNoteName } from './midi.js';
+import { normalizeScore, metersFromLabels } from './score.js';
 
 const BEATS = {
   breve: 8.0, longa: 16.0, whole: 4.0, semibreve: 4.0,
@@ -86,7 +87,7 @@ export function countNotesPerStaff(mscxText) {
  */
 export async function msczToMelody(bytes, opts = {}) {
   const { staff = 2, bars = 4, firstBar = 1, beatsPerBar = 4, shift = null,
-    min = null, max = null } = opts;
+    min = null, max = null, raw = false } = opts;
   const mscxText = await readMscx(bytes);
   const root = parseXml(mscxText);
   const score = child(root, 'Score');
@@ -150,6 +151,51 @@ export async function msczToMelody(bytes, opts = {}) {
   }
 
   events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  // Roh-Fassung für den Dolmetscher (opts.raw): kein Harfen-Umfang-Fit,
+  // keine Veeh-Namen. mscz liefert nur numerische Tonhöhen (keine
+  // Notation-Schreibweise) – die Schreibweise leiten die Exporter später
+  // über midiToSpelling ab. Die <voice>-Elemente des Staffs werden zu
+  // eigenständigen IR-Stimmen; gleiche Onsets innerhalb einer Stimme sind
+  // Akkorde (dur=0+chord).
+  if (raw) {
+    const totalTarget = cum; // wahres Ende (Summe der Taktlängen)
+    const r6 = (x) => Math.round(x * 1e6) / 1e6;
+    const voiceIdx = [...new Set(events.map((e) => e[2]))].sort((a, b) => a - b);
+    const irVoices = voiceIdx.map((vi, k) => {
+      const evs = events.filter((e) => e[2] === vi);
+      const out = [];
+      for (let i = 0; i < evs.length; i++) {
+        const [t, p] = evs[i];
+        // gleicher Onset wie der Vorgänger → Akkordton (Dur 0)
+        if (i > 0 && Math.abs(evs[i - 1][0] - t) < 1e-9) {
+          out.push({ t: r6(t), dur: 0, midi: p, chord: true });
+          continue;
+        }
+        const nxt = i + 1 < evs.length && Math.abs(evs[i + 1][0] - t) > 1e-9
+          ? evs[i + 1][0] : totalTarget;
+        out.push({ t: r6(t), dur: Math.max(0, r6(nxt - t)), midi: p });
+      }
+      return { id: String(k), name: `Stimme ${vi + 1}`, events: out };
+    });
+    const info = {
+      kind: 'mscz',
+      note: `MuseScore • Staff ${staff}`
+        + (firstBar > 1 ? ` • Takte ${firstBar}–${firstBar + sel.length - 1}` : ''),
+      staves: staves.length,
+      measuresTotal: measures.length,
+      staff,
+      firstBar,
+      barsUsed: sel.length,
+      events: events.length,
+      meters,
+      totalBeats: totalTarget,
+    };
+    return {
+      score: normalizeScore({ meta: { meters: metersFromLabels(meters) }, voices: irVoices }),
+      info,
+    };
+  }
   const pitches = events.map((e) => e[1]);
   const info = {
     staves: staves.length,

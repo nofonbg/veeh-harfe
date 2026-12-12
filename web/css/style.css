@@ -155,7 +155,8 @@ select, input[type=number] {
 
 input[type=number] { width: 4.6rem; }
 
-#applyBtn, #playBtn, #printBtn, #convertBtn {
+#applyBtn, #playBtn, #printBtn, #convertBtn,
+#notationBtn, #notationApplyBtn, #notationRegenBtn {
   font: inherit;
   padding: .5rem 1.05rem;
   border: 1px solid var(--line);
@@ -164,20 +165,28 @@ input[type=number] { width: 4.6rem; }
   cursor: pointer;
 }
 
-#applyBtn:hover, #playBtn:hover, #printBtn:hover, #convertBtn:hover {
+#applyBtn:hover, #playBtn:hover, #printBtn:hover, #convertBtn:hover,
+#notationBtn:hover, #notationApplyBtn:hover, #notationRegenBtn:hover {
   border-color: var(--accent);
 }
 
 /* Primäraktionen blau hervorgehoben (Aktualisieren / Abspielen /
-   „Stimmen, Kanäle & Takte …") */
-#applyBtn, #playBtn, #convertBtn {
+   „Stimmen, Kanäle & Takte …" / Notation übernehmen / Exportieren) */
+#applyBtn, #playBtn, #convertBtn, #notationApplyBtn, #printBtn {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
   font-weight: 600;
 }
 
-#playBtn { min-width: 8rem; }
+/* Die vier Haupt-Knöpfe immer gleich groß: volle Reihenbreite im breiten
+   Layout (Options-Karte / Wiedergabe-Karte) wie im schmalen Spalten-Layout;
+   fester Zeilenabstand hält die Höhe gleich – das Emoji (💾) dehnt den
+   Knopf sonst um zwei Pixel. „Stimmen, Kanäle & Takte …" ist der vierte. */
+#applyBtn, #playBtn, #printBtn, #convertBtn {
+  width: 100%;
+  line-height: 1.2;
+}
 
 /* ---------- Datei-Box ---------- */
 #dropzone {
@@ -373,6 +382,43 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border: 1px solid #c3c8cf;
 }
 
+/* ---------- Editierbare Notation (Text-Ziele ABC/MusicXML/LilyPond) -----
+   Das Textfeld ersetzt das Harfen-Blatt in der Vorschau: gleiche Breite
+   wie das Blatt (820 px), Monospace-Schrift, eigene Zeilenhöhe zum Lesen
+   von Notatur-Text. */
+.notation-edit { max-width: 820px; margin: 0 auto; }
+
+.notation-edit .hint { margin: 0 0 .55rem; }
+
+.notation-edit-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: .6rem;
+}
+
+#notationText {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 26rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .85rem;
+  line-height: 1.5;
+  padding: .7rem .8rem;
+  border: 1px solid #c3c8cf;
+  border-radius: 8px;
+  background: #fcfcfd;
+  color: var(--ink);
+  resize: vertical;
+}
+
+#notationText:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+
 /* Ergebnis-Karte (Statusmeldungen) unter der Vorschau: eigener Abstand
    über der Karte, unten bündig mit dem Spaltenende. */
 .col-result > .card {
@@ -487,6 +533,16 @@ body.busy label, body.busy #dropzone { cursor: wait; }
 /* ---------- Mini-Editor: Hover-Info + Korrektur-Dialog ---------- */
 #preview g.note { cursor: pointer; }
 
+/* Blatt-Bearbeitung: im Editier-Modus gehört der Zeiger dem Werkzeug –
+   Noten und Overlays erben den Werkzeug-Cursor (kein Klick-Tippelen). */
+#preview.tool-text, #preview.tool-text svg { cursor: text; }
+#preview.tool-line, #preview.tool-line svg { cursor: crosshair; }
+#preview.tool-text g.note, #preview.tool-line g.note { cursor: inherit; }
+
+/* Eckpunkt-Griffe der ausgewählten Linie: klarer Griff-Zeiger */
+#preview circle[data-ovv] { cursor: grab; }
+#preview circle[data-ovv]:active { cursor: grabbing; }
+
 .note-tip {
   position: fixed;
   z-index: 50;
@@ -547,6 +603,21 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border-color: var(--accent);
 }
 
+/* Text-Block-Dialog (Blatt-Bearbeitung): mehrzeilig wie die Eingabefelder */
+.dialog textarea {
+  padding: 8px 10px;
+  border: 1px solid #c8d2e4;
+  border-radius: 6px;
+  font-size: 1rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.dialog textarea:focus {
+  outline: 2px solid var(--accent);
+  border-color: var(--accent);
+}
+
 /* Rot bleibt Warnfarbe – hier ausschließlich für Eingabefehler */
 .dialog-error {
   margin: 0;
@@ -580,19 +651,56 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   color: var(--accent);
 }
 
-/* Dialog „Stimmen, Kanäle & Takte": breiter als der Note-Dialog (vier
-   Wahlgruppen untereinander); bei vielen Gruppen scrollt der Inhalt */
+/* Dialog „Stimmen, Kanäle & Takte": zweispaltig – links die 1.-Stimme-
+   Gruppen (je Dateityp eine), rechts die zweite Stimme aus anderer Quelle
+   und darunter der Takt-Bereich („Ab Takt"/„Takte" einmal; „Ab Takt"
+   ausgegraut, wenn der geladene Typ es nicht kennt). Breiter als der
+   Note-Dialog, damit Selects und Hinweise Luft haben; unter 720 px eine
+   Spalte, bei vielen Gruppen scrollt der Inhalt. */
 .dialog-convert {
-  width: min(92vw, 440px);
+  width: min(94vw, 900px);
   max-height: 88vh;
   overflow-y: auto;
 }
 
+/* Zwei Spalten nebeneinander (1. Stimme | 2. Stimme) */
+.convert-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+  align-items: start;
+}
+
+.convert-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Spaltenüberschrift in der Typografie der Karten-Titel */
+.col-title {
+  margin: 0;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Gruppentitel innerhalb einer Gruppe – hier der Dateityp der Gruppe */
+.panel-title { font-weight: 600; }
+
+/* Seiten-Listen in den Dialog-Gruppen: der Abstand kommt aus dem
+   Spalten-Gap, nicht aus dem Listen-Margin */
+.dialog-convert .pgsel-list { margin: 0; }
+
 /* Gruppen als helle Subpanels (Hintergrund + Haarline statt Trennlinie):
    klare Gliederung, aber ohne die Kasten-im-Kasten-Wirkung voll umrandeter
    Cards – der Dialog bleibt eine Oberfläche, die Gruppen lesen sich als
-   Abschnitte im modernen Settings-Stil. */
-.dialog-convert > section {
+   Abschnitte im modernen Settings-Stil. Reihenfolge/Abstände kommen aus
+   dem Spalten-Gap (.convert-col). */
+.dialog-convert .convert-col > section {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -600,10 +708,6 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border: 1px solid #e5eaf2;
   border-radius: 10px;
   padding: 12px;
-}
-
-.dialog-convert > section + section {
-  margin-top: 12px;
 }
 
 /* Selects im Dialog wie die Inputs behandelt (gleicher Rahmen/Größe) */
@@ -621,9 +725,8 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   border-color: var(--accent);
 }
 
-/* Takt-Ausschnitt („Ab Takt" + „Takte") je Gruppe nebeneinander in einer
-   Zeile: die zwei Zahl-Felder gehören zusammen, der Dialog wird dadurch
-   kürzer und übersichtlicher. */
+/* Takt-Bereich („Ab Takt" + „Takte") nebeneinander in einer Zeile: die
+   zwei Zahl-Felder gehören zusammen. */
 .dialog-convert .bar-row {
   display: flex;
   gap: 14px;
@@ -633,6 +736,11 @@ body.busy label, body.busy #dropzone { cursor: wait; }
   flex: 1;
   min-width: 0;
 }
+
+/* „Ab Takt" wird immer gerendert, ist aber disabled (= ausgegraut), wenn
+   der geladene Typ keinen Starttakt kennt (MIDI, OMR): Label grau wie bei
+   der Staff-Regel unten. */
+#cutControls label:has(#cutFirstBar:disabled) { color: var(--muted); }
 
 /* Staff-Auswahl gibt es nur bei MuseScore-Dateien (.mscz/.mscx): bei
    anderen Dateitypen ist das <select> disabled (der Browser graut es
@@ -658,8 +766,23 @@ body.busy label, body.busy #dropzone { cursor: wait; }
 /* Karten-Zeile „Stimmen, Kanäle & Takte": Hinweis unter dem Knopf */
 #convertControls .hint { flex-basis: 100%; }
 
+/* Karten-Zeile „Blatt-Bearbeitung": Hinweis unter den Werkzeug-Knöpfen;
+   das aktive Werkzeug ist farbig gefüllt (Schalter-Zustand sichtbar). */
+#sheetEditControls .hint {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+#sheetEditControls button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
 /* ---------- Responsive: kleine Ausgabegeräte ---------- */
 @media (max-width: 720px) {
+  .convert-cols { grid-template-columns: 1fr; }
   .page-title { padding: .9rem 0 .6rem; }
   .page-title h1 { font-size: 1.2rem; }
   .col-input { padding-top: .9rem; }
@@ -677,7 +800,6 @@ body.busy label, body.busy #dropzone { cursor: wait; }
     align-items: center;
     gap: .5rem;
   }
-  #applyBtn, #playBtn { width: 100%; }
   .info { font-size: .9rem; }
 }
 

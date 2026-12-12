@@ -1,7 +1,8 @@
-# Veeh-Harfe – Vorlagen-Generator
+# Notations-Dolmetscher
 
 Verwandelt eigene Notendateien oder erkannte Noten aus Bild/PDF (Hinweise beachten) in druckbare
-Veeh-Harfen-Spielblätter.
+Veeh-Harfen-Spielblätter – und per Export übersetzt zurück in alle Eingangsformate
+(ABC, MusicXML, MIDI, LilyPond).
 
 > **Wichtig:** Alle Formate bis einschließlich ABC/LilyPond werden **komplett
 > im Browser** umgewandelt – dafür braucht es **weder Audiveris noch den
@@ -41,15 +42,16 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
 - **Audiveris-Installation** (AGPL-3.0): siehe „Lizenzen & Quellen“ unten und
   `../tools/README.md` – muss manuell installiert werden
 
-### Unterstützte Geräte + automatische Layoutanpassung
+### Unterstützte Instrumente + automatische Layoutanpassung
 - **Harfen-Auswahl** (links unter „Optionen"): die drei gängigen Veeh-Harfen-Typen: 
 	- **Standard 25** (g–gʼʼ),
-	- **Basis 18** (B/H–eʼʼ) und 
+	- **Basis 18** (h–eʼʼ) und 
 	- **Solo 37** (G–gʼʼ, drei Oktaven).
-  Basis 18/Solo 37 sind Platzhalter – die Maße sind noch nicht kalibriert.
+  Basis 18/Solo 37 nach Herstellerangabe (Basis 18: eigene Messung bestätigt).
 - Beim Wechsel des Harfen-Typs passt sich das Blatt automatisch an: eigener
   Saitensatz, Saiten-Labels, Kalibrierlinie, Druckangabe und Seitenformat.
-  Die **Solo-Harfe druckt im Querformat**, Standard/Basis auf A4 Hochformat.
+  Die **Standard-Harfe druckt auf A4 quer**, die **Solo-Harfe auf A3 quer**,
+  **Basis 18 auf A4 Hochformat** (laut `harp.js`).
 - Drucken mit „Tatsächliche Größe / 100 %".
 
 ### Transponieren
@@ -59,10 +61,16 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
 - **Manuell zusätzlich:** „Versatz"-Dropdown mit 11 Halbton-Stufen um den
   automatischen Versatz zu überschreiben (bestes Ergebnis immer auswählbar).
 
-### Umfang nach Takten
-- Taktzahl-Feld (MIDI, MuseScore, OMR/MusicXML): begrenzt den Inhalt auf die
-  eingetragene Taktzahl, sofern aus der Quelle erkennbar; die erkannte Taktzahl
-  wird vorgeschlagen und kann korrigiert werden.
+### Taktbereich
+- Dialog „Stimmen, Kanäle & Takte", Gruppe „3. Bereich" (unter der
+  2. Stimme): **Ab Takt** + **Takte** begrenzen den Inhalt auf einen
+  Ausschnitt – für alle Formate. „Ab Takt" ist nur aktiv, wo der Typ
+  einen Starttakt kennt (bei MIDI, MusicXML und Bild/PDF-OMR
+  ausgegraut); bei ABC/LilyPond steht für das ganze Stück „alle" im
+  leeren Feld, die Obergrenze folgt dort der erkannten Gesamttaktzahl
+  der Datei. Die erkannte Taktzahl wird vorgeschlagen und kann
+  korrigiert werden – Änderungen wirken sofort auf Vorschau,
+  Wiedergabe und PDF-Export.
 
 ### Stimmauswahl / Melodieerkennung
 - **MIDI:** Kanal-Auswahl oder „Oberstimme" (höchste Note über alle Kanäle als
@@ -89,6 +97,8 @@ danach im Browser `http://127.0.0.1:8765/` öffnen.
   Schreibweise wie im Blatt (deutsche Varianten wie „fis'" werden anerkannt),
   Länge als Bruch (z. B. `3/4`). Änderungen wirken sofort auf Vorschau,
   Wiedergabe und PDF-Export.
+- **Textblöcke** einfügen und editieren
+- **Linien** z. B. für Wiederholungsklammern können gesetzt und editiert werden (STRG-/Cmd-Klick für vertikal/horizontales Einrasten)
 
 ### PDF-Export
 - **WYSIWYG:** speichert direkt eine `.pdf`-Datei (kein Druckdialog) – genau

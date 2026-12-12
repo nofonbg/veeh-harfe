@@ -74,9 +74,29 @@ function isChromatic(name) {
   return name.includes('#') || name.includes('b');
 }
 
+// Seiten-Layout in SVG-Einheiten (Breite 1100): Minimal-Kopf (Titel mit
+// Kalibrier-Label links in einer Zeile, Saiten-Labels direkt über den
+// Saiten), Fuß-Labelzeile im Vorschau-Modus,
+// untere Grenze des Notenabstands, wenn ein Stück auf eine Seite
+// eingepasst wird, und obere Grenze des Abstands-Wachstums, wenn das
+// Stück kürzer als die Seite ist (maxScale × dyQuarter; Notenköpfe
+// bleiben in natürlicher Größe). app.js leitet daraus die Seiten-
+// Kapazität (beatsPerPage) und die minimal nötige Seitenzahl ab.
+// minDy = Ø der langen Notenköpfe bei der Notengrößen-Untergrenze: die
+// Köpfe (lange Ø 33) schrumpfen bei Überlappung über einen gemeinsamen
+// Seiten-Faktor bis auf 0,3 (Ø 9,9) – zwei aufeinanderfolgende Töne
+// gleicher Saite im Abstand 1 Schlag berühren sich dann gerade, darunter
+// wird es unlesbar.
+// app.js leitet daraus die minimal nötige Seitenzahl ab (minPages),
+// damit die Seite nicht überläuft. Dazwischen ist der Abstand nur
+// verdichtet: lange Stücke werden deshalb zuerst auf eine Seite
+// gequetscht, die Seitenzahl bleibt dem Nutzer überlassen (Dropdown in
+// app.js).
+export const PAGE_LAYOUT = { top: 96, foot: 40, minDy: 9.9, maxScale: 2 };
+
 export function generateVeehSvg(title, subtitle, melody, opts = {}) {
   const {
-    beatsPerBar = 2, left = 30, top: topOpt = 230, dx = 43.65, dyQuarter = 40, width = 1100,
+    left = 30, top: topOpt = 230, dx = 43.65, dyQuarter = 40, width = 1100,
     fontAdd = 0, // px-Zuschlag auf alle Schriftgrößen (0 = Druckmaßstab/Python-Parität)
     stringLines = false, // Saitenraster (vertikale Linien): aus – nur Kalibrierlinie
     fitHeight = 0, // Maximalhöhe (SVG-Einheiten): Notenabstand schrumpft dafür (A4-Format)
@@ -86,26 +106,28 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
     pagePad = 0, // Vorschau: untere Label-Reihe am Seitenfuß (Seite = fitHeight hoch)
     compactHeader = false, // Druckmodus: Titel/Untertitel kompakt, Legende entfällt
     minimalHeader = false, // Bildschirm-Modus: nur Titel + Einlege-Hinweis
-    barLabels = true, // T-Nummern links an den Taktstrichen (Druck: aus, Platz mangelt)
-    barLines = null, // echte Taktgrenzen [{beat, bar}] (Converter); null = Raster
-    barStartNo = 1, // T-Nummer am Seitenanfang (bei Mehrseiten: erster Takt)
     stringNames = null, // Saite-Liste (Index 0 = Saite 1); null = Standard 25 (g–g'')
     noteToString = null, // Name→Saite-Map zu stringNames; null = NOTE_TO_STRING_25
     printStringMm = 11.5, // physischer Saite-Abstand in mm
     timeOffset = 0, // Zeit-Modus: Onset-Nullpunkt der Seite (Mehrseiten je t)
-    repeats = null, // Wiederholungs-Bögen [{start, end, voice?}] (Seiten-Schläge)
+    overlays = null, // Blatt-Bearbeitung: { texts: [{id, x, y, lines}], lines: [{id, points, ghost?}] }
   } = opts;
 
-  // Die Seite behält ihr Seitenformat (A4-Verhältnis): Wiederholungs-
-  // Bögen laufen im rechten Rand um das Notelfeld herum, ihre Wölbung
-  // wird pro Bogen so gesucht, dass die Kurve keine Notenköpfe und keine
-  // Verbindungslinien schneidet (Freiraum-Suche, siehe unten).
+  // Die Seite behält ihr Seitenformat (A4-Verhältnis). Taktstriche und
+  // Wiederholungs-Bögen entfallen (wie in der Vorlage): die Zeitachse ist
+  // reine Fluss-Notation; Klammern/Wiederholungen zeichnet der Nutzer
+  // selbst als Linien-Overlays (Bearbeitungsmodus, siehe overlays unten).
   const W = width;
 
-  // Minimal-Kopf (App-Blatt): verdichteter Kopfbereich – Titel, Einlege-
-  // Hinweis und Kalibrier-Label stehen kompakt übereinander, der Balken
-  // endet an der oberen Blattlinie direkt über den Saiten-Labels.
-  const top = minimalHeader ? Math.min(topOpt, 180) : topOpt;
+  // Minimal-Kopf (App-Blatt): verdichteter Kopfbereich – Titel mit dem
+  // Kalibrier-Label („Saite 1“, Balken + Text) links in derselben Zeile;
+  // der Einlege-Hinweis entfällt (Platz für die Noten), die Label-Zeile
+  // sitzt direkt unter dem Titel. Mit Untertitel (Platzhalter) steht die
+  // Label-Zeile unter dem Untertitel (70 + 32 + 24 = 126), das Feld
+  // beginnt dann tiefer.
+  const top = minimalHeader
+    ? Math.min(topOpt, subtitle ? 126 : PAGE_LAYOUT.top)
+    : topOpt;
 
   // Aktiver Saizensatz (Harfen-Profile): Standard 25, sofern nichts anderes
   // übergeben wird – dann bit-identisch zum Python-Referenz-Output.
@@ -133,35 +155,52 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
 
   // Seitenformat einhalten: wenn der Inhalt höher als fitHeight wäre,
   // werden die Abstände zwischen den Noten (dy) komprimiert und die
-  // Notenköpfe entsprechend verkleinert (Minimum 9 px pro Schlag).
+  // Notenköpfe entsprechend verkleinert (Minimum PAGE_LAYOUT.minDy).
   let dy = dyQuarter;
   let noteScale = 1;
   if (fitHeight > 0 && totalQ > 0) {
-    const avail = fitHeight - top - bottomPad; // Rest unterhalb des Kopf-Bereichs
+    // Vorschau (pagePad): feste Seitenhöhe – das Saitenfeld läuft vom Kopf
+    // bis zur Fuß-Labelzeile und das Stück wird darauf eingepasst (bis zum
+    // unteren Rand gefüllt, kein Totraum). Druck (pagePad = 0): Inhaltshöhe
+    // bis bottomPad, höchstens fitHeight.
+    const foot = pagePad > 0 ? PAGE_LAYOUT.foot : bottomPad;
+    const avail = fitHeight - top - foot;
     const dyFit = avail / totalQ;
-    if (dyFit < dy) {
-      dy = Math.max(9, dyFit);
+    if (pagePad > 0 && dyFit > dy) {
+      // Vorschau: Stück kürzer als die Seite – der Notenabstand wächst,
+      // damit das Blatt bis zur Fuß-Labelzeile gefüllt ist (kein Totraum
+      // am Seitenfuß); Notenköpfe bleiben in natürlicher Größe.
+      dy = Math.min(dyFit, dyQuarter * PAGE_LAYOUT.maxScale);
+      noteScale = dy / dyQuarter;
+    } else if (dyFit < dy) {
+      dy = Math.max(PAGE_LAYOUT.minDy, dyFit);
       noteScale = Math.max(0.3, dy / dyQuarter);
     }
   }
 
-  // Vorschau (pagePad): feste Seitenhöhe – die untere Label-Reihe wandert
-  // an den Seitenfuß, das Layout ist damit unabhängig von der Stücklänge.
+  // Vorschau (pagePad): exakte Seitenhöhe (Seitenformat) – die untere
+  // Label-Reihe steht am Seitenfuß (numY), der Inhalt füllt bis dorthin.
+  // Druck: Inhaltshöhe (Label-Zeile direkt unter dem Saitenfeld).
   const height = pagePad > 0
-    ? Math.max(fitHeight, top + totalQ * dy + bottomPad + pagePad)
+    ? (fitHeight > 0 ? fitHeight
+      : Math.round(top + totalQ * dy + bottomPad + pagePad))
     : Math.round(top + totalQ * dy + bottomPad);
   const plotW = (names.length - 1) * dx;
   const yTopLine = top - 40;
-  const yBot = top + totalQ * dy + 20;
+  // Untere Kante der Saitenlinien: 20 Einheiten unter dem letzten onset –
+  // in der Vorschau dürfen sie die Fuß-Labelzeile (numY) nicht berühren.
+  const yBot = pagePad > 0
+    ? Math.min(top + totalQ * dy + 20, height - 36)
+    : top + totalQ * dy + 20;
   const numY = pagePad > 0 ? height - 26 : yBot + 18;
 
   const p = [];
-  let miniHintY = 0; // y der Einlege-Hinweis-Zeile (minimalHeader) – Label direkt darunter
   p.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}">`);
   const fs = (px) => `${px + fontAdd}px`;
   p.push(`<style>.small{font:${fs(11)} sans-serif}.lyr{font:${fs(13)} sans-serif}`
     + `.title{font:bold ${fs(28)} sans-serif}.sub{font:${fs(15)} sans-serif}`
-    + `.str{font:bold ${fs(12)} sans-serif}.num{font:${fs(10)} sans-serif;fill:#555}</style>`);
+    + `.str{font:bold ${fs(12)} sans-serif}.num{font:${fs(10)} sans-serif;fill:#555}`
+    + `.ovtext{font:${fs(16)} sans-serif;fill:#000}</style>`);
   p.push(`<rect x="0" y="0" width="${W}" height="${height}" fill="white"/>`);
 
   // Bild-Blatt zentriert auf der Seite (minimalHeader = App-Vorschau/PDF):
@@ -170,8 +209,7 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
   // ungleiche Ränder (oben knapp, unten groß; links/rechts versetzt).
   // Eine kleine Gesamtverschiebung gleicht das aus, damit der Rand ringsum
   // gleich breit ist:
-  //   x: Saiten-Raster (inkl. Taktstrich-Überstand ±14, symmetrisch) auf
-  //      die Seitenmitte zentrieren.
+  //   x: Saiten-Raster auf die Seitenmitte zentrieren.
   //   y: um die Hälfte der Differenz zwischen unterem (~23 E) und oberem
   //      (~17 E) Restrand nach unten – Titel-Koppen oben ≈ Fuß-Labels unten.
   let centered = false;
@@ -190,25 +228,23 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
       p.push(`<text x="${W / 2}" y="50" text-anchor="middle" class="sub">${esc(subtitle)}</text>`);
     }
   } else if (minimalHeader) {
-    // Minimal-Kopf (Bildschirm-Vorschau + PDF-Export der App): nur Titel
-    // und Einlege-Hinweis – die Aufnahme-Details stehen im UI (Ergebnis).
-    // Ein Untertitel wird gerendert, wenn einer übergeben wird (Platzhalter).
+    // Minimal-Kopf (Bildschirm-Vorschau + PDF-Export der App): nur Titel –
+    // die Aufnahme-Details stehen im UI (Ergebnis); der Einlege-Hinweis
+    // entfällt (Platz für die Noten), das Kalibrier-Label „Saite 1“ steht
+    // links in der Titelzeile. Ein Untertitel wird gerendert, wenn einer
+    // übergeben wird (Platzhalter) – die Label-Zeile steht dann unter ihm
+    // (siehe top oben).
     p.push(`<text x="${W / 2}" y="45" text-anchor="middle" class="title">${esc(title)}</text>`);
-    let hy = 80;
     if (subtitle) {
-      p.push(`<text x="${W / 2}" y="${hy}" text-anchor="middle" class="sub">${esc(subtitle)}</text>`);
-      hy += 26;
+      p.push(`<text x="${W / 2}" y="70" text-anchor="middle" class="sub">${esc(subtitle)}</text>`);
     }
-    miniHintY = hy;
-    p.push(`<text x="${W / 2}" y="${hy}" text-anchor="middle" class="small">`
-      + `Blatt so einlegen, dass Saite 1 links auf Linie 1 liegt.</text>`);
   } else {
     p.push(`<text x="${W / 2}" y="45" text-anchor="middle" class="title">${esc(title)}</text>`);
     p.push(`<text x="${W / 2}" y="72" text-anchor="middle" class="sub">${esc(subtitle)}</text>`);
     p.push(`<text x="${W / 2}" y="94" text-anchor="middle" class="small">Von oben nach unten spielen • `
       + `Notenköpfe liegen direkt unter der zu zupfenden Saite • Saiten 1–${names.length} von links (tief) nach rechts (hoch)</text>`);
-    p.push(`<text x="${left}" y="120" class="small">● Achtel (½ Schlag)   ○ Viertel (1 Schlag)   ― ${
-      barLines ? 'Taktstriche an den Taktgrenzen' : `Taktstrich alle ${beatsPerBar} Schläge`}</text>`);
+    p.push(`<text x="${left}" y="120" class="small">● Kurzer Ton (unter 1 Schlag)   `
+      + `○ Langer Ton (1 Schlag oder länger)   · rechts = punktierte Note</text>`);
     // Druckangabe aus dem aktiven Saizensatz + physischem Saite-Abstand
     const spanMm = (names.length - 1) * printStringMm;
     const spanCm = spanMm / 10;
@@ -216,7 +252,7 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
       ? String(Math.round(spanCm))
       : spanCm.toFixed(1).replace('.', ',');
     const mmStr = printStringMm.toFixed(2).replace('.', ',');
-    p.push(`<text x="${left}" y="138" class="small">Blatt so einlegen, dass Saite 1 links auf Linie 1 liegt. Druckbreite: Linie 1→${names.length} = ${spanCmStr} cm (${names.length - 1} × ${mmStr} mm).</text>`);
+    p.push(`<text x="${left}" y="138" class="small">Druckbreite: Linie 1→${names.length} = ${spanCmStr} cm (${names.length - 1} × ${mmStr} mm).</text>`);
   }
 
   names.forEach((name, i) => {
@@ -236,42 +272,20 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
 
   // Kalibrierlinie: kurzer Balken an der Position von Saite 1 (einzige
   // vertikale Linie – Ausrichten unter den Saiten). Im Minimal-Kopf steht
-  // das Label kompakt unter dem Einlege-Hinweis; der Balken endet wie im
-  // Standard-Kopf an der oberen Blattlinie – knapp über den Saiten-Labels.
-  const calY = minimalHeader ? miniHintY + 24
-    : compactHeader ? yTopLine - 6 : yTopLine - 34;
-  p.push(`<line x1="${left}" y1="${yTopLine - 30}" x2="${left}" y2="${yTopLine}" `
+  // Balken + Label links in der Titelzeile (Platz gespart – keine eigene
+  // Zeile); im Standard-/Druck-Kopf endet der Balken an der oberen
+  // Blattlinie, das Label darüber.
+  const calMini = minimalHeader;
+  const calBarY1 = calMini ? 32 : yTopLine - 30;
+  const calBarY2 = calMini ? 60 : yTopLine;
+  const calY = calMini ? 52 : compactHeader ? yTopLine - 6 : yTopLine - 34;
+  p.push(`<line x1="${left}" y1="${calBarY1}" x2="${left}" y2="${calBarY2}" `
     + 'stroke="#c1272d" stroke-width="4"/>');
-  p.push(`<text x="${left + 8}" y="${calY}" class="num" fill="#c1272d">Kalibrierlinie · Saite 1 (${esc(shortLabel(names[0]))})</text>`);
+  p.push(`<text x="${left + 10}" y="${calY}" class="num" fill="#c1272d">Saite 1</text>`);
 
-  // Taktstriche: echte Taktgrenzen (barLines vom Converter) oder Raster
-  // alle beatsPerBar Schläge. barLines[0] kann vor dem Seitenanfang liegen
-  // (Mitte eines Taktes) – liefert nur die T-Nummer oben.
-  p.push(`<line x1="${left - 14}" y1="${top}" x2="${left + plotW + 14}" y2="${top}" stroke="#000" stroke-width="2"/>`);
-  const barMarks = [{ y: top, n: barStartNo }];
-  const pushMark = (beat, n) => {
-    const y = top + beat * dy;
-    if (y < top - 1e-6) return; // Anfangs-Marke ohne Linie (Nummer reicht)
-    if (Math.abs(y - barMarks[barMarks.length - 1].y) > 1e-6) barMarks.push({ y, n });
-  };
-  if (barLines) {
-    for (const bl of barLines) pushMark(bl.beat, bl.bar);
-  } else {
-    let cum = 0;
-    for (const m of melody) {
-      cum += m.beats;
-      if (Math.abs(cum / beatsPerBar - Math.round(cum / beatsPerBar)) < 1e-9) {
-        pushMark(cum, barStartNo + Math.round(cum / beatsPerBar));
-      }
-    }
-  }
-  barMarks.slice(1).forEach((bm) => {
-    const isEnd = bm === barMarks[barMarks.length - 1];
-    p.push(`<line x1="${left - 14}" y1="${bm.y}" x2="${left + plotW + 14}" y2="${bm.y}" `
-      + `stroke="#000" stroke-width="${isEnd ? 2 : 1}" opacity="${isEnd ? 1 : 0.45}"/>`);
-    if (!isEnd && barLabels) p.push(`<text x="${left - 28}" y="${bm.y - 6}" class="num">T${bm.n}</text>`);
-  });
-  if (barLabels) p.push(`<text x="${left - 28}" y="${top - 6}" class="num">T${barStartNo}</text>`);
+  // Keine Taktstriche und keine T-Nummern (bewusst wie in der Vorlage):
+  // die Zeitachse ist reine Fluss-Notation – für unmusikalische Spieler
+  // einfacher. Taktangaben stehen im UI, nicht auf dem Blatt.
 
   // Notenpositionen: einzimmig kumulativ (y = aufsummierte Schläge ab
   // Seitenanfang); im Zeit-Modus (zwei Stimmen) liegt y am absoluten Onset
@@ -291,6 +305,31 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
     if (!isTime(m)) cum += m.beats;
   });
 
+  // Drei Kopf-Formen: kurze Töne (< 0.5 Schlag) kleine Gefüllte (r 10),
+  // mittlere (0.5 – < 1 Schlag) normal große Gefüllte (r 13,5), lange
+  // (≥ 1 Schlag) Hohlkreise (r 16,5) – Radien × noteScale.
+  const baseR = (b) => (b >= 1 ? 16.5 : b >= 0.5 ? 13.5 : 10);
+
+  // Überlappungs-Prüfung: ein GEMEINSAMER Verkleinerungsfaktor für alle
+  // Köpfe der Seite – so bleiben genau die drei Varianten (Formen und
+  // Größenverhältnisse unverändert). Der Faktor ist das Minimum über alle
+  // Paare, deren Köpfe sich sonst überschneiden würden:
+  // f ≤ (Abstand − CLEAR) / (Summe der Grundradien). CLEAR (0,11) deckt
+  // den Rundungsfehler der ausgegebenen Radien (±0,05 je Kopf via
+  // toFixed) ab. Untergrenze 0,3 wie bei noteScale (darunter nicht
+  // lesbar); deckungsgleiche Köpfe (Abstand ≤ 0,5) sind prinzipbedingt
+  // nicht trennbar und werden übersprungen.
+  const CLEAR = 0.11;
+  let headScale = 1;
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const d = Math.hypot(items[i][0] - items[j][0], items[i][1] - items[j][1]);
+      const sum = (baseR(items[i][3]) + baseR(items[j][3])) * noteScale;
+      if (d > 0.5 && sum * headScale > d - CLEAR)
+        headScale = Math.max(0.3, (d - CLEAR) / sum);
+    }
+  }
+
   // Verbindungslinie je Stimme: Stimme 1 rot (Bestandfarbe der Melodie-
   // Linie), Stimme 2 in Akzent-Blau – gleichzeitig klingende Töne bleiben
   // auf ihrer gemeinsamen Zeile unterscheidbar.
@@ -301,256 +340,72 @@ export function generateVeehSvg(title, subtitle, melody, opts = {}) {
     p.push(`<polyline points="${pl}" fill="none" stroke="${VOICE_STROKE[vi]}" stroke-width="3" `
       + 'stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>');
   });
-  for (const [x, y, _note, beats, lyr, mi, vi] of items) {
+  items.forEach(([x, y, _note, beats, lyr, mi, vi]) => {
     const ink = vi === 1 ? '#2c60c1' : 'black';
     // Note-IDs: mit idMap = echte Melodie-Indizes (Editor-Klick findet das
     // korrekte Ereignis auch bei Mehrseiten mit Akkord-Verschiebung).
     p.push(`<g id="vn${idMap ? idMap[mi] : mi + idOffset}" class="note">`);
-    if (noteScale < 1) {
-      // komprimiertes Format: Notenköpfe verkleinern, damit sie sich nicht überlappen
-      const r1 = +(11 * noteScale).toFixed(1), r2 = +(3 * noteScale).toFixed(1);
-      const r3 = +(9 * noteScale).toFixed(1);
-      if (beats >= 1.0) {
-        p.push(`<circle cx="${x}" cy="${y}" r="${r1}" fill="white" stroke="${ink}" stroke-width="${+(2.5 * noteScale).toFixed(1)}"/>`);
-        p.push(`<circle cx="${x}" cy="${y}" r="${r2}" fill="${ink}"/>`);
-      } else {
-        p.push(`<circle cx="${x}" cy="${y}" r="${r3}" fill="${ink}" stroke="white" stroke-width="${+(1.5 * noteScale).toFixed(1)}"/>`);
-      }
-    } else if (beats >= 1.0) {
-      p.push(`<circle cx="${x}" cy="${y}" r="11" fill="white" stroke="${ink}" stroke-width="2.5"/>`);
-      p.push(`<circle cx="${x}" cy="${y}" r="3" fill="${ink}"/>`);
+    // Drei Kopf-Formen: kurze Töne (< 0.5 Schlag) kleine Gefüllte,
+    // mittlere (0.5 – < 1 Schlag) normal große Gefüllte, lange (≥ 1
+    // Schlag) Hohlkreise – kein Punkt in der Mitte. Punktierte Töne
+    // (1,5 × 2^k: 0.75, 1.5, 3, 6 …) bekommen den Punkt rechts neben
+    // dem Kopf (Tripolen 2/3, 4/3 … und einfache Werte 2^k haben
+    // keinen Punkt). Radius/Linienstärke: Grundform × noteScale ×
+    // headScale (gemeinsamer Überlappungs-Faktor der Seite).
+    const tier = beats >= 1 ? 'long' : beats >= 0.5 ? 'mid' : 'short';
+    const dotted = beats > 0
+      && Math.abs(beats - 1.5 * 2 ** Math.round(Math.log2(beats / 1.5))) < 1e-6;
+    const hr = baseR(beats) * noteScale * headScale; // Kopf-Radius
+    const hw = (tier === 'long' ? 3.75 : tier === 'mid' ? 2.25 : 1.8)
+      * noteScale * headScale;                       // Kopf-Linienstärke
+    const dr = 3.5 * noteScale;                  // Punkt-Radius
+    const gap = 4 * noteScale;                   // Kopf → Punkt
+    const flip = x > left + plotW - 80;          // rechter Rand: Punkt/Lyric nach links
+    const dir = flip ? -1 : 1;
+    if (tier === 'long') {
+      p.push(`<circle cx="${x}" cy="${y}" r="${+hr.toFixed(1)}" fill="white" `
+        + `stroke="${ink}" stroke-width="${+hw.toFixed(1)}"/>`);
     } else {
-      p.push(`<circle cx="${x}" cy="${y}" r="9" fill="${ink}" stroke="white" stroke-width="1.5"/>`);
+      p.push(`<circle cx="${x}" cy="${y}" r="${+hr.toFixed(1)}" fill="${ink}" `
+        + `stroke="white" stroke-width="${+hw.toFixed(1)}"/>`);
+    }
+    let cursor = hr + 6 * noteScale; // Kopf → nächstes Element (Punkt bzw. Lyric)
+    if (dotted) {
+      const dxp = x + dir * (hr + gap + dr);
+      p.push(`<circle cx="${dxp}" cy="${y}" r="${+dr.toFixed(1)}" fill="${ink}"/>`);
+      cursor = hr + gap + 2 * dr + 5 * noteScale;
     }
     if (lyr) {
-      if (x > left + plotW - 80) {
-        p.push(`<text x="${x - 16}" y="${y + 5}" text-anchor="end" class="lyr">${esc(lyr)}</text>`);
-      } else {
-        p.push(`<text x="${x + 16}" y="${y + 5}" text-anchor="start" class="lyr">${esc(lyr)}</text>`);
-      }
+      const lx = x + dir * cursor;
+      p.push(`<text x="${lx}" y="${y + 5}" text-anchor="${flip ? 'end' : 'start'}" class="lyr">${esc(lyr)}</text>`);
     }
     p.push('</g>');
-  }
-
-  // Wiederholungs-Bogen (:| … |:): Kurve vom Ende des Wiederholteils zurück
-  // zum Anfang, Bogenfarbe je Stimme (Stimme 1 rot, Stimme 2 blau). Die
-  // Kurvenform wird pro Bogen gesucht: unter allen freilaufenden Kandidaten
-  // gewinnt der engste (möglichst nah am Notelfeld entlang); weiche Wölbungen
-  // (A/B) und Umläufe/Eckige Klammern (C/D) stehen zur Wahl. Gezeichnet nur,
-  // wenn Anfang und Ende auf dieser Seite liegen (Mehrseiten-Schutz) und
-  // mindestens zwei Töne im Bereich liegen.
-  if (repeats && repeats.length) {
-    // Hindernisse: alle Notenköpfe beider Stimmen und alle Verbindungs-
-    // linien. Die zwei Endnoten des Bogens und die Linien, die sie
-    // berühren, sind ausgenommen (der Bogen endet dort bewusst).
-    const segs = [];
-    for (const pts of ptsByVoice) {
-      for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]]);
-    }
-    const CLEAR = 16; // Mindestabstand Kurve–Hindernis (Kopf + Bogen-/Linienrand)
-    const BAND = 40;  // Raumband am Seitenrand (Strafe in measure, nicht Verbot)
-    const SAMP = 48;
-    for (const r of repeats) {
-      const vi = r.voice === 1 ? 1 : 0;
-      const inRep = items.filter((it) => it[6] === vi
-        && it[1] >= top + r.start * dy - 1e-6
-        && it[1] <= top + r.end * dy + 1e-6);
-      if (inRep.length < 2) continue;
-      const [xs, ys] = inRep[0];
-      const [xe, ye] = inRep[inRep.length - 1];
-      const isEnd = (x, y) => Math.hypot(x - xs, y - ys) < 1 || Math.hypot(x - xe, y - ye) < 1;
-      const heads = items.filter((it) => !isEnd(it[0], it[1])).map((it) => [it[0], it[1]]);
-      // Verbindungslinien als Hindernisse: die Endstücke direkt an den
-      // Bogen-Endnoten werden um STUB px gekürzt (der Bogen muss seine
-      // Endnoten erreichen dürfen), der Rest der Melodielinie darf aber
-      // nicht geschnitten werden.
-      const STUB = 30;
-      const obsSegs = [];
-      for (const [ax, ay, bx, by] of segs) {
-        const L = Math.hypot(bx - ax, by - ay);
-        if (L < 2 * STUB) continue;
-        let t0 = 0, t1 = 1;
-        if (isEnd(ax, ay)) t0 = STUB / L;
-        if (isEnd(bx, by)) t1 = 1 - STUB / L;
-        obsSegs.push([ax + (bx - ax) * t0, ay + (by - ay) * t0,
-          ax + (bx - ax) * t1, ay + (by - ay) * t1]);
-      }
-      // Sperrbox: Ausdehnung ALLER Noten (inkl. der Bogen-Endnoten – sie
-      // begrenzen das optische Notelfeld, an dessen Rand der Bogen
-      // möglichst-eng entlanglaufen soll).
-      let fieldX0 = xs, fieldX1 = xs, fieldY0 = ys, fieldY1 = ys;
-      for (const [hx, hy] of items) {
-        fieldX0 = Math.min(fieldX0, hx); fieldX1 = Math.max(fieldX1, hx);
-        fieldY0 = Math.min(fieldY0, hy); fieldY1 = Math.max(fieldY1, hy);
-      }
-      // Kurvenvorlagen (kubisch, Start (xe,ye) → Ende (xs,ys)); jede
-      // Vorlage liefert eine Liste von Kubik-Abschnitten, gespiegelt für
-      // die Laufrichtung (nach rechts oder innen links):
-      //  A) Wölbung b trägt die Kurve am Notelfeld vorbei; der Tieferstart
-      //     dip lässt sie am Anfang absacken (Umweg über Noten auf der
-      //     Starthöhe);
-      //  B) Umlauf in einem Zug: senkrechter Abgang vom Start, dann weite
-      //     Schwingung zurück zur Anfangsnote;
-      //  C) Umlauf über drei Abschnitte: unten am Notelfeld entlang, am
-      //     Rand hoch, oben zurück zur Anfangsnote – nötig, wenn weder A
-      //     noch B freier Lauf möglich ist (z.B. Note der anderen Stimme
-      //     direkt rechts auf der Starthöhe + verworrenes
-      //     Zickzack-Verbindungsnetz der eigenen Stimme).
-      const tpls = [
-        { cp: (b, dip) => [xe, ye, xe + b, ye + dip, xs + b, ys, xs, ys], dips: [0, 20, 40, 60, 80, 100, 120, -20, -40] },
-        { cp: (b, dip) => [xe, ye, xe, ye + dip, xe + b, ys, xs, ys], dips: [20, 40, 60, 80, -20, -40] },
-        // Gespiegelt („nach innen"): wenn die Stimme am Seitenrand sitzt und
-        // rechts kein Platz ist, läuft der Bogen in die freie Mitte.
-        { cp: (b, dip) => [xe, ye, xe - b, ye + dip, xs - b, ys, xs, ys], dips: [0, 20, 40, 60, 80, 100, 120, -20, -40] },
-        { cp: (b, dip) => [xe, ye, xe, ye + dip, xe - b, ys, xs, ys], dips: [20, 40, 60, 80, -20, -40] },
-      ];
-      // Hindernis-Ausdehnung für die Umlauf-Vorlagen (rechter und linker Rand)
-      let minX = Math.min(xs, xe), maxX = Math.max(xs, xe), maxY = Math.max(ys, ye);
-      for (const [hx, hy] of heads) { minX = Math.min(minX, hx); maxX = Math.max(maxX, hx); maxY = Math.max(maxY, hy); }
-      for (const s of obsSegs) { minX = Math.min(minX, s[0], s[2]); maxX = Math.max(maxX, s[0], s[2]); maxY = Math.max(maxY, s[1], s[3]); }
-      // Umlauf-Vorlagen C, gespiegelt für beide Seiten (s = +1 rechts, -1 links)
-      const loopTpls = [];
-      for (const s of [1, -1]) {
-        for (const dxr of [55, 100]) {
-          const X = s > 0 ? maxX + dxr : minX - dxr;
-          if (X > W - 40 || X < 40) continue;
-          for (const dyb of [70, 130]) {
-            const Yb = ye + dyb;
-            if (Yb > height - 40) continue;
-            for (const dyt of [-55, -110]) {
-              const Yt = ys + dyt;
-              if (Yt < 40) continue;
-              for (const k4 of [90, 160]) {
-                loopTpls.push({
-                  s,
-                  cubics: [
-                    [xe, ye, xe, ye + 50, X - s * 50, Yb, X, Yb],
-                    [X, Yb, X, Yb, X, Yt, X, Yt], // degeneriert = Gerade
-                    [X, Yt, X - s * 50, Yt, xs - s * k4, ys, xs, ys],
-                  ],
-                });
-              }
-            }
-          }
-        }
-      }
-      // Messung einer Kurvenliste (alle Kubik-Abschnitte):
-      //  min   – kleinster Abstand zu allen Hindernissen (Freiraum-Check),
-      //  score – „Ausladung“: größter auswärtsiger Overhang eines
-      //          Kurvenpunkts über die Sperrbox aller Noten (0 = Punkt
-      //          liegt innerhalb der Box). Klein = eng am Notelfeld entlang;
-      //          Punkte im Seitenrand-Band werden zusätzlich bestraft.
-      // null, wenn ein Punkt den Seitenrand verlässt.
-      const measure = (cubics) => {
-        let min = Infinity, score = 0;
-        for (const c of cubics) {
-          for (let i = 0; i <= SAMP; i++) {
-            const t = i / SAMP, mt = 1 - t;
-            const x = mt ** 3 * c[0] + 3 * mt * mt * t * c[2] + 3 * mt * t * t * c[4] + t ** 3 * c[6];
-            const y = mt ** 3 * c[1] + 3 * mt * mt * t * c[3] + 3 * mt * t * t * c[5] + t ** 3 * c[7];
-            if (x > W - 14 || x < 14 || y > height - 14 || y < 14) return null;
-            let dm = Infinity;
-            for (const [hx, hy] of heads) dm = Math.min(dm, Math.hypot(x - hx, y - hy));
-            for (const [ax, ay, bx, by] of obsSegs) {
-              const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
-              const u = len2 ? Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / len2)) : 0;
-              dm = Math.min(dm, Math.hypot(x - ax - u * vx, y - ay - u * vy));
-            }
-            if (dm < min) min = dm;
-            // Ausladung: Abstand eines Kurvenpunkts zur Begrenzung der
-            // Sperrbox (Notelausdehnung inkl. Endnoten) – außerhalb der
-            // Box der auswärtsige Überhang, innerhalb die Nähe zur
-            // nächsten Boxseite. Klein = der Lauf bleibt nah am Rand des
-            // Notelfelds; eine Quere mitten durch das Feld oder ein weiter
-            // Ballon darum bekommt große Werte.
-            const outX = Math.max(fieldX0 - x, 0, x - fieldX1);
-            const outY = Math.max(fieldY0 - y, 0, y - fieldY1);
-            let d = outX || outY ? Math.hypot(outX, outY)
-              : Math.min(x - fieldX0, fieldX1 - x, y - fieldY0, fieldY1 - y);
-            // Raumband am Seitenrand: Punkte darin sind erlaubt (der Bogen
-            // darf an einer randnahen Endnote starten), werden aber bestraft
-            // – bevorzugt wird, wo möglich, der Lauf nach innen.
-            const over = Math.max(0, x - (W - BAND), BAND - x, y - (height - BAND), BAND - y);
-            if (over > 0) d = Math.max(d, 3 * over);
-            if (d > score) score = d;
-          }
-        }
-        return { min, score };
-      };
-      // Kandidaten: { cubics, bracket } – bracket = Umlauf-/Klammerfamilie
-      // (C und D), wird dünner gezeichnet als die weichen Wölbungen A/B.
-      const candidates = [];
-      const addTpl = (ti) => {
-        const tpl = tpls[ti];
-        for (const dip of tpl.dips) {
-          // kleine Wölbungen zuerst: enge Kandidaten bekommen eine Chance,
-          // bevor die Suche zwangsläufig weiter über das Notelfeld hinausläuft
-          for (let b = 50; b <= W; b += 25) candidates.push({ cubics: [tpl.cp(b, dip)], bracket: false });
-        }
-      };
-      const addLoops = (side) => {
-        for (const c of loopTpls) if (c.s === side) candidates.push({ cubics: c.cubics, bracket: true });
-      };
-      // Eckige Klammern (Vorlage D): rechtwinklige Linien – vom Ende des
-      // Wiederholteils senkrecht unter das Notelfeld, waagerecht zum
-      // Seitenkorridor, senkrecht hoch zur Höhe der Anfangsnote, waagerecht
-      // in die Anfangsnote hinein. Wie die grüne Klammer im Editor-Beispiel.
-      const addSquares = (side) => {
-        for (const dxr of [55, 100, 160]) {
-          const X = side > 0 ? maxX + dxr : minX - dxr;
-          if (X > W - 40 || X < 40) continue;
-          for (const dyb of [60, 110]) {
-            const Yb = ye + dyb;
-            if (Yb > height - 40) continue;
-            const L = (x0, y0, x1, y1) => [x0, y0,
-              x0 + (x1 - x0) / 3, y0 + (y1 - y0) / 3,
-              x0 + 2 * (x1 - x0) / 3, y0 + 2 * (y1 - y0) / 3, x1, y1];
-            candidates.push({
-              bracket: true,
-              cubics: [
-                L(xe, ye, xe, Yb),
-                L(xe, Yb, X, Yb),
-                L(X, Yb, X, ys),
-                L(X, ys, xs, ys),
-              ],
-            });
-          }
-        }
-      };
-      // Reihenfolge (nur noch Rangfolge bei Gleichstand): weiche Bögen nach
-      // rechts, Umläufe/Klammern rechts, dann innenLinks; bei Gleichstand
-      // gewinnt die frühere Kandidaten-Position.
-      addTpl(0); addTpl(1);
-      addLoops(1); addSquares(1);
-      addTpl(2); addTpl(3);
-      addLoops(-1); addSquares(-1);
-      // Auswahl: unter allen Lösungen mit Freiraum ≥ CLEAR gewinnt die
-      // ENGSTE (kleinste Ausladung zur Sperrbox) – die Klammer läuft also
-      // möglichst nah am Notelfeld entlang statt als weiter Ballon darum.
-      // Ohne gültige Lösung: Best-Effort mit dem größten Freiraum; ganz ohne
-      // Freiraum bleibt der Bogen weg.
-      let best = null, bestScore = Infinity, bestClear = -1, bestFallback = null;
-      for (const cand of candidates) {
-        const m = measure(cand.cubics);
-        if (!m) continue;
-        if (m.min >= CLEAR) {
-          if (m.score < bestScore) { bestScore = m.score; best = cand; }
-        } else if (m.min > bestClear) { bestClear = m.min; bestFallback = cand; }
-      }
-      if (!best) best = bestFallback;
-      if (!best) continue;
-      let d = `M ${xe.toFixed(2)} ${ye.toFixed(2)}`;
-      for (const c of best.cubics) {
-        d += ` C ${c[2].toFixed(2)} ${c[3].toFixed(2)}, ${c[4].toFixed(2)} ${c[5].toFixed(2)}, ${c[6].toFixed(2)} ${c[7].toFixed(2)}`;
-      }
-      p.push(`<path d="${d}" `
-        + `fill="none" stroke="${VOICE_STROKE[vi]}" `
-        + `stroke-width="${best.bracket ? 2 : 5}" ` // Klammer dünner als die Verbindungslinie (3)
-        + 'stroke-linecap="round" opacity="0.9"/>');
-    }
-  }
+  });
 
   if (centered) p.push('</g>');
+
+  // Blatt-Bearbeitung – Overlays (außerhalb der Zentrier-Gruppe:
+  // Seiten-Koordinaten). Freie Textblöcke (Liedtext, „beim 1. Mal" …)
+  // und Linien/Klammern wie in der Vorlage; Zustand in app.js,
+  // Klick/Ziehen im Bearbeitungsmodus. ghost = laufende Strichzeichnung.
+  // Textzeilen mit ABSOLUTEM y je Zeile (nicht dy-Kumulierung): leere
+  // tspans rücken den Text im Browser nicht weiter – nur so bleiben
+  // Leerzeilen (Strophentrennung …) als echter Abstand erhalten.
+  if (overlays) {
+    for (const t of overlays.texts || []) {
+      const tspans = (t.lines || [])
+        .map((ln, i) => `<tspan x="${t.x}" y="${t.y + i * 22}">${esc(ln)}</tspan>`)
+        .join('');
+      p.push(`<text data-ov="text:${t.id}" class="ovtext" x="${t.x}" y="${t.y}">${tspans}</text>`);
+    }
+    for (const l of overlays.lines || []) {
+      const pts = (l.points || []).map(([px, py]) => `${px},${py}`).join(' ');
+      p.push(`<polyline data-ov="line:${l.id}" points="${pts}" fill="none" `
+        + `stroke="#000" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`
+        + (l.ghost ? ' stroke-dasharray="8,6" opacity="0.55"' : '') + '/>');
+    }
+  }
+
   p.push('</svg>');
   return p.join('\n');
 }

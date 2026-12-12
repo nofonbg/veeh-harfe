@@ -9,6 +9,15 @@ import { readFileSync } from 'node:fs';
 import { generateVeehSvg, HAENSCHEN_KLEIN } from '../js/veeh.js';
 import { midiToMelody, fitPitchesToRange, channelInfo, suggestHands, parseOnsets } from '../js/midi.js';
 
+// Horizontale Linie = alter Taktstrich (x1 ≠ x2 bei gleichem y): das Blatt
+// hat keine Taktstriche mehr (Vorlagen-Design) – es bleiben nur vertikale
+// Linien (Saitenraster, Kalibrierlinie).
+const hasHorizLine = (svg) => [...svg.matchAll(/<line [^>]+/g)].some((m) => {
+  const x1 = +/x1="([\d.-]+)"/.exec(m[0])[1];
+  const x2 = +/x2="([\d.-]+)"/.exec(m[0])[1];
+  return Math.abs(x1 - x2) > 1e-9;
+});
+
 // 1) Hänschen (gemeinfrei): Struktur-Invarianten des Standard-Kopfs
 const jsSvg = generateVeehSvg('Hänschen klein, ging allein',
   'Volkslied (gemeinfrei) • C-Dur • 2/4 • für Veeh-Harfe® Standard, 25 Saiten (g – gʼʼ)',
@@ -26,7 +35,9 @@ const jsSvg = generateVeehSvg('Hänschen klein, ging allein',
       `${noteCount} Noten-Gruppen`],
     [jsSvg.includes('<polyline points='), 'Noten-Polyline'],
     [jsSvg.includes('stroke="#c1272d" stroke-width="4"'), 'Kalibrierlinie (Balken)'],
-    [jsSvg.includes('Kalibrierlinie · Saite 1 (g)'), 'Kalibrier-Label'],
+    [jsSvg.includes('>Saite 1</text>'), 'Kalibrier-Label'],
+    [!jsSvg.includes('Blatt so einlegen'), 'kein Einlege-Hinweis'],
+    [!hasHorizLine(jsSvg), 'keine Taktstriche (nur vertikale Linien)'],
   ];
   let ok = true;
   for (const [pass, what] of checks) {
@@ -37,16 +48,137 @@ const jsSvg = generateVeehSvg('Hänschen klein, ging allein',
   }
 }
 
-// 1b) Minimal-Kopf (Bildschirm-Blatt der App): nur Titel + Einlege-Hinweis,
-//     keine Info-Zeilen (Untertitel/Legende/Spiel-Anleitung entfallen)
+// 1b) Minimal-Kopf (Bildschirm-Blatt der App): nur Titel + Kalibrier-Label
+//     „Saite 1“ – Einlege-Hinweis und Info-Zeilen entfallen (Platz für die
+//     Noten)
 const minSvg = generateVeehSvg('Test-Titel', '', [{ note: 'g', beats: 1 }],
   { minimalHeader: true });
-if (minSvg.includes('Blatt so einlegen, dass Saite 1 links auf Linie 1 liegt.')
+if (!minSvg.includes('Blatt so einlegen') && minSvg.includes('>Saite 1</text>')
   && !minSvg.includes('class="sub"') && !minSvg.includes('Von oben nach unten spielen')) {
-  console.log('PASS Minimal-Kopf: nur Titel + Einlege-Hinweis');
+  console.log('PASS Minimal-Kopf: nur Titel + Kalibrier-Label „Saite 1“');
 } else {
   console.log('FAIL Minimal-Kopf: Kopfzeilen unvollständig');
   process.exitCode = 1;
+}
+
+// 1c) Noten-Glyphen: drei Formen – kurze Töne (< 0.5 Schlag) kleine
+//     Gefüllte (r 10), mittlere (0.5 – < 1) normal große Gefüllte
+//     (r 13,5), lange (≥ 1) Hohlkreise (r 16,5, dicke Linie, KEIN Punkt
+//     in der Mitte). Punktierte Töne (1,5 × 2^k: 0.75, 1.5, 3, 6 …)
+//     bekommen den Punkt rechts neben dem Kopf – der Liedtext rückt
+//     entsprechend weiter rechts. Einfache Werte (2^k) und Tripolen haben
+//     keinen Punkt.
+{
+  const svg = generateVeehSvg('Glyphen', '', [
+    { note: 'g', beats: 1, lyric: 'lang' },
+    { note: 'a', beats: 0.5, lyric: 'kurz' },
+    { note: 'b', beats: 1.5, lyric: 'punktiert' },
+    { note: 'h', beats: 2, lyric: '' },        // einfach (2^1): kein Punkt
+    { note: "c'", beats: 2 / 3, lyric: '' },   // Tripel: kein Punkt
+    { note: 'h', beats: 0.25, lyric: '' },     // kurze Form: kleines Gefülltes
+  ], { dyQuarter: 40 });
+  const groups = [...svg.matchAll(/<g id="vn(\d+)" class="note">([\s\S]*?)<\/g>/g)]
+    .map((m) => ({ id: +m[1], body: m[2] }));
+  const circles = (body) => [...body.matchAll(/<circle cx="([\d.-]+)" cy="([\d.-]+)" r="([\d.-]+)"([^>]*)>/g)]
+    .map((c) => ({ cx: +c[1], cy: +c[2], r: +c[3], attrs: c[4] }));
+  const lyricX = (body) => {
+    const m = /<text x="([\d.-]+)"[^>]*class="lyr"/.exec(body);
+    return m ? +m[1] : null;
+  };
+  const [g0, g1, g2, g3, g4, g5] = groups.map((g) => g.body);
+  const c0 = circles(g0), c1 = circles(g1), c2 = circles(g2), c5 = circles(g5);
+  const checks = [
+    [groups.length === 6, '6 Noten-Gruppen'],
+    // Langer Ton: Hohlkreis r=16,5, dicke Linie 3,8 – genau EIN Kreis
+    // (kein Punkt in der Mitte); Liedtext direkt dahinter (+22,5).
+    [c0.length === 1 && c0[0].r === 16.5 && /fill="white"/.test(c0[0].attrs)
+      && /stroke-width="3\.8"/.test(c0[0].attrs), 'langer Ton: Hohlkreis r=16,5 ohne Mittel-Punkt'],
+    [lyricX(g0) === c0[0].cx + 22.5, 'Liedtext hinter langem Ton'],
+    // Kurzer Ton: Gefüllter r=13,5, weiße Kontur, Linie 2,3.
+    [c1.length === 1 && c1[0].r === 13.5 && /fill="black"/.test(c1[0].attrs)
+      && /stroke="white"/.test(c1[0].attrs) && /stroke-width="2\.3"/.test(c1[0].attrs),
+      'kurzer Ton: Gefüllter r=13,5'],
+    [lyricX(g1) === c1[0].cx + 19.5, 'Liedtext hinter kurzem Ton'],
+    // Punktierte Note (1,5): zweiter Kreis r=3,5 RECHTS vom Kopf (+24);
+    // Liedtext wandert hinter den Punkt (+32,5).
+    [c2.length === 2 && c2[1].r === 3.5 && c2[1].cx === c2[0].cx + 24
+      && c2[1].cy === c2[0].cy, 'punktierte Note: Punkt rechts neben dem Kopf'],
+    [lyricX(g2) === c2[0].cx + 32.5, 'Liedtext hinter punktiertem Ton'],
+    // Einfacher Wert (2 Schläge) und Tripel (2/3): kein Punkt.
+    [circles(g3).length === 1, '2 Schläge: kein Punkt'],
+    [circles(g4).length === 1, 'Tripel 2/3: kein Punkt'],
+    // Kurze Form (< 0.5 Schlag): kleines Gefülltes r=10, Linie 1,8.
+    [c5.length === 1 && c5[0].r === 10 && /fill="black"/.test(c5[0].attrs)
+      && /stroke-width="1\.8"/.test(c5[0].attrs), 'kurzer Ton: kleines Gefülltes r=10'],
+  ];
+  let ok = true;
+  for (const [pass, what] of checks) {
+    if (!pass) { console.log('FAIL Glyphen:', what); ok = false; process.exitCode = 1; }
+  }
+  if (ok) console.log('PASS Glyphen: drei Formen (klein/mittler/Hohl), Punkt nur bei punktierten Tönen (rechts)');
+}
+
+// 1c2) Kopf-Überlappung: zwei Töne gleicher Saite im engen Abstand
+//      überschneiden sich (dy 20 < Ø 27 der mittleren Köpfe); der
+//      gemeinsame Seiten-Faktor verkleinert beide Köpfe, bis 0,11 Luft
+//      bleibt (rundungssicher → r 9,9 statt exakter Berührung bei 10),
+//      Linie skaliert mit. Weite Abstände bleiben in der Grundgröße.
+{
+  const close = generateVeehSvg('Überlapp', '', [
+    { note: 'g', beats: 0.5 }, { note: 'g', beats: 0.5 },
+  ], { dyQuarter: 40 });
+  const rs = [...close.matchAll(/<circle cx="[\d.-]+" cy="[\d.-]+" r="([\d.-]+)"[^>]*fill="black"/g)]
+    .map((m) => +m[1]);
+  const strokes = [...close.matchAll(/<circle cx="[\d.-]+" cy="[\d.-]+" r="([\d.-]+)"[^>]*stroke-width="([\d.-]+)"/g)]
+    .map((m) => +m[2]);
+  const wide = generateVeehSvg('Weit', '', [
+    { note: 'g', beats: 1 }, { note: 'g', beats: 4 },
+  ], { dyQuarter: 40 });
+  const wrs = [...wide.matchAll(/<circle cx="[\d.-]+" cy="[\d.-]+" r="([\d.-]+)"[^>]*fill="white"/g)]
+    .map((m) => +m[1]);
+  const checks = [
+    [rs.length === 2 && rs[0] === 9.9 && rs[1] === 9.9, 'enge Töne: Köpfe verkleinert mit 0,11 Luft (r=9,9)'],
+    [strokes.length === 2 && Math.abs(strokes[0] - 1.7) < 0.05, 'Linienstärke skaliert mit der Verkleinerung'],
+    [wrs.length === 2 && wrs[0] === 16.5 && wrs[1] === 16.5, 'weite Abstände: Grundgröße r=16,5'],
+  ];
+  let ok = true;
+  for (const [pass, what] of checks) {
+    if (!pass) { console.log('FAIL Überlappung:', what, JSON.stringify({ rs, strokes, wrs })); ok = false; process.exitCode = 1; }
+  }
+  if (ok) console.log('PASS Überlappung: Köpfe schrumpfen mit Luft-Puffer, weite Abstände unverändert');
+}
+
+// 1d) Blatt-Bearbeitung – Overlays werden ins SVG gerendert: Textblöcke
+//     als <text data-ov="text:…"> (je Zeile ein tspan mit ABSOLUTEM y –
+//     Leerzeilen bleiben so als Abstand erhalten), Linien als
+//     polyline mit data-ov="line:…"; Geister-Linie (laufende Zeichnung)
+//     gestrichelt. Der PDF-Export rasterisiert die SVG-Seiten → Overlays
+//     landen automatisch im PDF. Ohne Option: keine Overlay-Elemente.
+{
+  const base = [{ note: 'g', beats: 1 }];
+  const svg = generateVeehSvg('Ov', '', base, {
+    overlays: {
+      texts: [{ id: 'ov1', x: 120, y: 300, lines: ['beim 1. Mal', '', 'II.'] }],
+      lines: [
+        { id: 'ov2', points: [[60, 40], [60, 80], [84, 80]] },
+        { id: 'ov3', points: [[10, 10], [20, 20]], ghost: true },
+      ],
+    },
+  });
+  const checks = [
+    [svg.includes('data-ov="text:ov1"') && svg.includes('class="ovtext"'), 'Text-Overlay'],
+    [svg.includes('>beim 1. Mal</tspan>') && svg.includes('>II.</tspan>'), 'Textzeilen als tspans'],
+    [svg.includes('<tspan x="120" y="322"></tspan>'), 'Leerzeile mit absoltem y'],
+    [svg.includes('<tspan x="120" y="344">II.</tspan>'), 'Zeile nach Leerzeile versetzt'],
+    [svg.includes('points="60,40 60,80 84,80"') && svg.includes('data-ov="line:ov2"'), 'Linien-Overlay'],
+    [svg.includes('data-ov="line:ov3"') && svg.includes('stroke-dasharray="8,6"'), 'Geister-Linie gestrichelt'],
+    [!generateVeehSvg('Ohne', '', base).includes('data-ov'), 'ohne Option: keine Overlays'],
+  ];
+  let ok = true;
+  for (const [pass, what] of checks) {
+    if (!pass) { console.log('FAIL Overlays:', what); ok = false; process.exitCode = 1; }
+  }
+  if (ok) console.log('PASS Overlays: Textblöcke (inkl. Leerzeilen) + Linien im SVG (data-ov, Ghost gestrichelt)');
 }
 
 // 2) MIDI: Demo „Hänschen klein" (Base64-Konstante aus app.js – gleiche
@@ -172,6 +304,31 @@ else console.log('PASS MIDI: alle Töne gültig');
   const rs = midiToMelody(ab2, { bars: 2, channel: 0, channel2: 0, beatsPerBar: 4 });
   if (rs.info.twoVoices) fail('channel2===channel sollte Einzel-Stimme sein');
   else console.log('PASS MIDI: gleicher Kanal für beide Hände → Einzel-Stimme');
+
+  // Roh-Modus (Dolmetscher-IR): kein Harfen-Fit, keine Veeh-Namen.
+  // Einzel-Kanal: 4 Viertel 67/69/71/72. Die ersten drei behalten Dauer 1;
+  // der letzte Ton wird wie im Veeh-Pfad bis zum Ausschnitt-Ende geschlossen
+  // (2 Takte × 4 Schläge = 8 Schläge → letzte Note bei t=3 erhält Dur 5).
+  const rr1 = midiToMelody(ab2, { bars: 2, channel: 0, beatsPerBar: 4, raw: true });
+  const v0 = rr1.score.voices[0].events;
+  if (rr1.score.voices.length !== 1 || v0.length !== 4
+    || v0.map((e) => e.midi).join(',') !== '67,69,71,72'
+    || v0.slice(0, 3).some((e) => e.dur !== 1)
+    || v0[3].dur !== 5
+    || JSON.stringify(rr1.score.meta.meters) !== JSON.stringify([{ beats: 4, beatType: 4 }])) {
+    fail('MIDI raw Einzel-Kanal ' + JSON.stringify(v0));
+  } else {
+    console.log('PASS MIDI raw: Einzel-Kanal → IR (4 Töne, kein Fit, Default 4/4, letzte Note bis Taktende)');
+  }
+  // Zwei Kanäle: zwei IR-Stimmen (Kanal 0 = 4 Töne, Kanal 1 = 2 Töne).
+  const rr2 = midiToMelody(ab2, { bars: 2, channel: 0, channel2: 1, beatsPerBar: 4, raw: true });
+  const iv = rr2.score.voices;
+  if (iv.length !== 2 || iv[0].events.length !== 4 || iv[1].events.length !== 2
+    || iv[1].events.map((e) => e.midi).join(',') !== '48,43') {
+    fail('MIDI raw Zwei-Kanal ' + JSON.stringify(iv.map((v) => v.events.length)));
+  } else {
+    console.log('PASS MIDI raw: zwei Kanäle → zwei IR-Stimmen (4 + 2 Töne)');
+  }
 }
 
 // 4) Player: reine Funktionen (ohne Web Audio)
@@ -232,20 +389,41 @@ import { splitMelody } from '../js/veeh.js';
   else { console.log('FAIL splitMelody: pages=1'); process.exitCode = 1; }
 }
 {
-  // A4: 30 Takte bleiben innerhalb der Zielhöhe; kurze Stücke nicht komprimiert
+  // A4: 30 Takte (120 Schläge) bleiben innerhalb der Zielhöhe – im Blatt-
+  // Geometrie der App (Minimal-Kopf top 96, Fuß-Label 40 → avail 1420)
+  // fasst 120 × minDy 9,9 = 1188 noch mit Reserve auf eine Seite.
   const A4 = Math.round(1100 * 297 / 210);
   const seq = ["g'", 'a', 'b', 'h', "c'", "d'", "e'", "f'"];
   const long = [];
   for (let bar = 0; bar < 30; bar++)
     for (let i = 0; i < 8; i++) long.push({ note: seq[(bar + i) % 8], beats: 0.5, lyric: '' });
-  const svg = generateVeehSvg('30-Takt-Test', 'Test', long, { dyQuarter: 30, fitHeight: A4 });
+  const svg = generateVeehSvg('30-Takt-Test', 'Test', long,
+    { dyQuarter: 30, fitHeight: A4, pagePad: 160, minimalHeader: true });
   const h = +svg.match(/height="(\d+)"/)[1];
   if (h <= A4) console.log(`PASS A4: Höhe ${h} ≤ ${A4}`);
   else { console.log('FAIL A4: zu hoch', h); process.exitCode = 1; }
   const short = generateVeehSvg('Kurz', '', [{ note: 'g', beats: 1 }, { note: "g'", beats: 1 }],
     { dyQuarter: 30, fitHeight: A4 });
-  if (short.includes('r="11"')) console.log('PASS A4: kurzer Song unkomprimiert');
+  if (short.includes('r="16.5"')) console.log('PASS A4: kurzer Song unkomprimiert');
   else { console.log('FAIL A4: kurz komprimiert'); process.exitCode = 1; }
+}
+{
+  // Physische Untergrenze minDy = 9,9 (Ø der 1,5-fachen langen Notenköpfe
+  // bei Notengröße 0,3): ein Stück, dessen dyFit zwischen 9,9 und 12
+  // (0,3 × dyQuarter 40) liegt, muss auf EINE Seite passen – Köpfe in
+  // minimaler Größe berühren sich gerade, kein Überlauf. app.js leitet
+  // daraus die minimal nötige Seitenzahl ab (minPages).
+  const A4 = Math.round(1100 * 297 / 210); // 1556 (wie oben)
+  const dense = Array.from({ length: 105 }, (_, i) =>
+    ({ note: i % 2 ? "g'" : 'g', beats: 1, lyric: '' }));
+  // avail = 1556 − 230 (top) − 160 (bottomPad) = 1166 → dyFit = 11,1 ∈ (9,9; 12)
+  const svg = generateVeehSvg('Dicht-Test', '', dense, { dyQuarter: 40, fitHeight: A4 });
+  const h = +svg.match(/height="(\d+)"/)[1];
+  if (h <= A4) console.log(`PASS minDy: 105 Schläge passen auf eine A4-Seite (Höhe ${h} ≤ ${A4})`);
+  else { console.log('FAIL minDy: Überlauf auf einer Seite', h); process.exitCode = 1; }
+  const rFloor = +(16.5 * 0.3).toFixed(1); // Kopf-Radius bei Größen-Untergrenze 0,3
+  if (svg.includes(`r="${rFloor}"`)) console.log(`PASS minDy: Notenköpfe in minimaler Größe (r=${rFloor})`);
+  else { console.log('FAIL minDy: Notenköpfe nicht minimal'); process.exitCode = 1; }
 }
 
 // 6) Dateityp-Erkennung (Magic Bytes + Endung)
@@ -415,6 +593,47 @@ import { readMusicXml, musicXmlToMelody, keySignatureAlter, parseMusicXmlInfo, d
     }
   }
 
+  // Auftakt (Auftakt-Takt als implicit="yes"/number="0", wie Audiveris und
+  // MuseScore): der kurze erste Takt wird NICHT aufgefüllt – der nächste
+  // Takt fließt direkt danach (keine erfundene Stille beim Abspielen).
+  const pickupXml = (head) => `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1">
+    <measure ${head}>
+      <attributes><divisions>2</divisions>
+        <time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>1</duration></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+    </measure>
+    <measure number="1">
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+  const pk = musicXmlToMelody(pickupXml('number="0" implicit="yes"'), { bars: 2 });
+  const pkGot = pk.melody.map((m) => `${m.note}/${m.beats}`).join(' ');
+  if (pkGot !== "b'/0.5 c'/0.5 d'/1 c'/1 d'/1"
+    || JSON.stringify(pk.info.barBeats) !== '[0,1,4]') {
+    console.log(`FAIL MusicXML: Auftakt "${pkGot}" barBeats ${JSON.stringify(pk.info.barBeats)}`);
+    process.exitCode = 1;
+  } else {
+    console.log('PASS MusicXML: Auftakt (implicit/number=0 → ohne Pause, Taktgrenzen [0,1,4])');
+  }
+  // Ohne Auftakt-Markierung bleibt der kurze erste Takt aufgefüllt
+  // (Bestandsverhalten: erfundene Zeit wird als Pause sichtbar)
+  const pk2 = musicXmlToMelody(pickupXml('number="1"'), { bars: 2 });
+  const pk2Got = pk2.melody.map((m) => `${m.note}/${m.beats}`).join(' ');
+  if (pk2Got !== "b'/0.5 c'/0.5 PAUSE/2 d'/1 c'/1 d'/1"
+    || JSON.stringify(pk2.info.barBeats) !== '[0,3,6]') {
+    console.log(`FAIL MusicXML: kurzer Takt ohne Markierung "${pk2Got}"`);
+    process.exitCode = 1;
+  } else {
+    console.log('PASS MusicXML: kurzer Takt ohne Auftakt-Markierung bleibt aufgefüllt');
+  }
+
   // Transposition: Oktavung bevorzugt; passt keine Oktave, chromatisch
   // nur so weit wie nötig (nah an der besten Oktav-Lösung)
   {
@@ -509,8 +728,9 @@ import {
   if (h === PRINT_SVG.top + 4 * 30 + PRINT_SVG.bottomPad) {
     console.log('PASS Druck: compactHeader/bottomPad – Höhe exakt', h);
   } else { console.log('FAIL Druck: Höhe', h); process.exitCode = 1; }
-  if (svg.includes('>T1<')) { console.log('FAIL Druck: T-Label sichtbar trotz barLabels=false'); process.exitCode = 1; }
-  else console.log('PASS Druck: barLabels=false');
+  if (svg.includes('>T1<') || hasHorizLine(svg)) {
+    console.log('FAIL Druck: T-Label/Taktstrich sichtbar'); process.exitCode = 1;
+  } else console.log('PASS Druck: keine T-Labels/Taktstriche (nur vertikale Linien)');
 
   // Dokument: Kalibrierseite + Seiten = ceil(Schläge/12), Akkorde bleiben zusammen
   const mel = [];
@@ -699,31 +919,50 @@ import { abcToMelody, clefDisplayName } from '../js/abc.js';
     console.log('FAIL ABC: Grundtöne/Takte', s(b), JSON.stringify(b.info)); ok = false;
   } else console.log('PASS ABC: Töne, Oktaven (B, = h3), Taktgrenzen, range');
 
-  // Tonart K:G → F gilt als F#; explizites ^ wie üblich
+  // Tonart K:G → F gilt als F#; explizites ^c (ABC-Standard: Vorzeichen
+  // direkt vor der Note) ergibt Cis – und wird als eigener Ton gelesen
   const k = abcToMelody('X:1\nL:1/4\nM:4/4\nK:G\nF G A B | c2 ^c2 |\n');
-  if (s(k) !== "f#'/1 g'/1 a'/1 h'/1 c''/2 PAUSE/2" || JSON.stringify(k.info.range) !== '[66,72]') {
+  if (s(k) !== "f#'/1 g'/1 a'/1 h'/1 c''/2 c#''/2" || JSON.stringify(k.info.range) !== '[66,73]') {
     console.log('FAIL ABC: Tonart K:G', s(k), JSON.stringify(k.info.range)); ok = false;
   } else console.log('PASS ABC: Tonart K:G (F#) + explizites Vorzeichen');
 
   // Bindung: gebundener Tonfall wächst der Haltezeit zu (kein eigener Onset)
-  const t = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\nC2- C2 | D2 E2 | z4 |\n');
+  const t = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\nC2- C2 | D2 E2 | Z |\n');
   if (s(t) !== "c'/4 d'/2 e'/2 PAUSE/4" || JSON.stringify(t.info.barBeats) !== '[0,4,8,12]') {
     console.log('FAIL ABC: Bindung', s(t), JSON.stringify(t.info.barBeats)); ok = false;
   } else console.log('PASS ABC: Bindung (Haltezeit 4 Schläge bei einem Onset)');
 
   // Akkorde [ce]: erster Ton trägt die Dauer, weitere = beats 0
-  const ch = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\n[ce]2 [df]2 | c4 |\n');
-  if (s(ch) !== "c''/2 e''/0 d''/2 f''/0 c''/4" || ch.info.totalOnsets !== 5) {
+  const ch = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\n[ce]2 [df]2 | c2 c2 |\n');
+  if (s(ch) !== "c''/2 e''/0 d''/2 f''/0 c''/2 c''/2" || ch.info.totalOnsets !== 6) {
     console.log('FAIL ABC: Akkorde', s(ch), ch.info.totalOnsets); ok = false;
   } else console.log('PASS ABC: Akkorde (Akkordtöne beats=0)');
 
-  // L:1/8 + M:6/8: Achtel = 0.5 Schläge, Takt = 3 Schläge
+  // L:1/8 + M:6/8: Achtel = 0.5 Schläge, Takt = 3 Schläge; z3 = dreifache
+  // Achtelpause (1,5 Schläge) – ABC-Standard: Ganzzahl vervielfacht die Länge
   const e = abcToMelody('X:1\nL:1/8\nM:6/8\nK:C\nccc z3 |\n');
   if (s(e) !== "c''/0.5 c''/0.5 c''/0.5 PAUSE/1.5"
     || JSON.stringify(e.info.barBeats) !== '[0,3]' || e.info.totalBeats !== 3
     || JSON.stringify(e.info.meters) !== '["6/8"]') {
     console.log('FAIL ABC: L:1/8 M:6/8', s(e), JSON.stringify(e.info)); ok = false;
   } else console.log('PASS ABC: L:1/8 + M:6/8 (Achtel, 3-Schläge-Takt)');
+
+  // Dauer-Schreibweise (ABC-Standard): Ganzzahl N vervielfacht die
+  // Standardnote (G2 = 2 Schläge, G4 = 4), „/N“ teilt sie (G/2 = 0,5,
+  // G/4 = 0,25), Bruchform "N/M" ist das Verhältnis (G3/2 = 1,5);
+  // kurze Takte werden bis zur Taktlänge aufgefüllt (PAUSE)
+  const dur = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\nG/2 G/4 G2 | G3/2 z/2 |\n');
+  if (s(dur) !== "g'/0.5 g'/0.25 g'/2 PAUSE/1.25 g'/1.5 PAUSE/0.5 PAUSE/2"
+    || JSON.stringify(dur.info.barBeats) !== '[0,4,8]') {
+    console.log('FAIL ABC: Dauer-Schreibweise', s(dur), JSON.stringify(dur.info.barBeats)); ok = false;
+  } else console.log('PASS ABC: Dauer-Schreibweise (G2=2, G/2=0,5, G3/2=1,5, Takt-Auffüllung)');
+
+  // Ohne L:-Feld gilt der ABC-Standard-Default L:1/8 (Achtel = 0,5 Schläge)
+  const noL = abcToMelody('X:1\nM:6/8\nK:C\nccc z3 |\n');
+  if (s(noL) !== "c''/0.5 c''/0.5 c''/0.5 PAUSE/1.5"
+    || JSON.stringify(noL.info.barBeats) !== '[0,3]') {
+    console.log('FAIL ABC: L:-Default', s(noL), JSON.stringify(noL.info)); ok = false;
+  } else console.log('PASS ABC: L:-Default 1/8 ohne L:-Feld');
 
   // Notennamen ohne Leerzeichen: "ABcd" = vier Einzelnoten
   const run = abcToMelody('X:1\nL:1/4\nM:4/4\nK:C\nABcd |\n');
@@ -787,9 +1026,9 @@ import { abcToMelody, clefDisplayName } from '../js/abc.js';
   // dort, wo die Musik einsetzt, nicht in Deklarationsreihenfolge).
   const msStyle = [
     'X:1', 'T:MsStyle', 'L:1/4', 'M:4/4', 'K:C',
-    'V:Trp name="Trp."', 'z4 | z4 |',
-    'V:Cl name="Cl."', 'z8 |',
-    'V:Tb name="Tb."', 'C, D, E, F, | G,2 A,2 |',
+    'V:Trp name="Trp."', 'z/4 | z/4 |',
+    'V:Cl name="Cl."', 'z |',
+    'V:Tb name="Tb."', 'C, D, E, F, | G,/2 A,/2 |',
   ].join('\n');
   const m = abcToMelody(msStyle);
   const mCl = abcToMelody(msStyle, { voice: 'Cl' });
@@ -909,7 +1148,7 @@ import { abcToMelody, clefDisplayName } from '../js/abc.js';
   // 1./2. Stimme wählbar, direkt hinter der Mutter-Stimme einsortiert.
   const akkText = [
     'X:1', 'T:Akk', 'L:1/4', 'M:4/4', 'K:C',
-    'V:RH', 'ABcd | [ce]2 [ce]2 | [df]2 [df]2 | [ce]4:|]',
+    'V:RH', 'ABcd | [ce]2 [ce]2 | [df]2 [df]2 | [ce]2 [ce]2:|]',
     'V:LH', 'C4 | C4 | C4 | C4:|]',
   ].join('\n');
   const akk = abcToMelody(akkText);
@@ -917,99 +1156,30 @@ import { abcToMelody, clefDisplayName } from '../js/abc.js';
   const akkLo = abcToMelody(akkText, { voice: 'RH↓' });
   const akkTwo = abcToMelody(akkText, { voice: 'RH↑', voice2: 'RH↓' });
   if (JSON.stringify(akk.info.voices.map((v) => v.id)) !== '["RH","RH↑","RH↓","LH"]'
-    || s(akkUp) !== "a'/1 h'/1 c''/1 d''/1 c''/2 c''/2 d''/2 d''/2 c''/4"
-    || s(akkLo) !== "e''/2 e''/2 f''/2 f''/2 e''/4"
+    || s(akkUp) !== "a'/1 h'/1 c''/1 d''/1 c''/2 c''/2 d''/2 d''/2 c''/2 c''/2"
+    || s(akkLo) !== "e''/2 e''/2 f''/2 f''/2 e''/2 e''/2"
     || !akkTwo.info.twoVoices) {
     console.log('FAIL ABC: Akkord-Stimmen (↑/↓)',
       JSON.stringify(akk.info.voices.map((v) => v.id)), s(akkUp), s(akkLo)); ok = false;
   } else console.log('PASS ABC: Akkorde als Ober-/Unterstimme (↑/↓ wählbar)');
 
   // Wiederholungszeichen: |: … :| wird als info.repeats erfasst (Schläge
-  // relativ zum Ausschnitt); der Renderer zeichnet den Bezier-Bogen vom
-  // Ende zurück zum Anfang – Farbe je Stimme (Stimme 1 rot, Stimme 2 blau).
-  // Die Seite behält ihr A4-Seitenformat (Breite 1100): der Bogen läuft im
-  // Rand um das Notelfeld. arcClear() tastet jede Bogenkurve ab (auch über
-  // mehrere Kubik-Abschnitte, z.B. den Rechts-Umlauf) und misst den
-  // Abstand zu allen Notenköpfen (die zwei Endnoten des Bogens sind
-  // ausgenommen) – er muss ≥ 12 bleiben, der Bogen darf keine Note streifen.
-  const arcClear = (svg) => {
-    const arcs = [...svg.matchAll(/<path d="(M [^"]+)"/g)];
-    if (!arcs.length) return null;
-    const circles = [...svg.matchAll(/<circle cx="([\d.-]+)" cy="([\d.-]+)"/g)]
-      .map((c) => [+c[1], +c[2]]);
-    let min = Infinity;
-    for (const m of arcs) {
-      // Zahlenfolge der Pfad-Def: M x y C c1x c1y c2x c2y x1 y1 [C …]
-      const n = m[1].match(/-?[\d.]+/g).map(Number);
-      const xe = n[0], ye = n[1];           // Start = Ende des Wiederholteils
-      const xs = n[n.length - 2], ys = n[n.length - 1]; // Ziel = Anfangsnote
-      const isEnd = (x, y) => Math.hypot(x - xs, y - ys) < 1 || Math.hypot(x - xe, y - ye) < 1;
-      // Kubik-Abschnitte: je 6 Zahlen (c1x c1y c2x c2y px py), Startpunkt
-      // des ersten Abschnitts ist M.
-      let px = xe, py = ye;
-      for (let i = 2; i + 5 < n.length; i += 6) {
-        const [c1x, c1y, c2x, c2y, qx, qy] = n.slice(i, i + 6);
-        for (let j = 0; j <= 48; j++) {
-          const t = j / 48, mt = 1 - t;
-          const x = mt ** 3 * px + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t ** 3 * qx;
-          const y = mt ** 3 * py + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t ** 3 * qy;
-          for (const [cx, cy] of circles) {
-            if (isEnd(cx, cy)) continue;
-            min = Math.min(min, Math.hypot(x - cx, y - cy));
-          }
-        }
-        px = qx; py = qy;
-      }
-    }
-    return min;
-  };
-  const repSvg = generateVeehSvg('t', '', akk.melody, { repeats: akk.info.repeats });
-  const repSvg2 = generateVeehSvg('t', '', akkTwo.melody, { repeats: akkTwo.info.repeats });
-  const repClear = arcClear(repSvg), repClear2 = arcClear(repSvg2);
+  // relativ zum Ausschnitt) – das Blatt zeichnet aber KEINE Wiederholungs-
+  // Bögen mehr (taktloses Design wie in der Vorlage): Wiederholungen/
+  // Klammern zeichnet der Nutzer als Linien-Overlays (Blatt-Bearbeitung).
+  // Der Renderer kennt keine Wiederhol-Option; das SVG enthält keine
+  // Bogen-Pfade.
   if (JSON.stringify(akk.info.repeats) !== '[{"start":0,"end":16}]'
     || JSON.stringify(akkTwo.info.repeats)
-      !== '[{"start":0,"end":16,"voice":0},{"start":0,"end":16,"voice":1}]'
-    || !repSvg.includes('<path') || !repSvg.includes('#c1272d')
-    || !repSvg2.includes('#2c60c1')
-    // Wiederholungs-Bögen: weiche Wölbung 5px, Umlauf/Eckige Klammer 2px
-    // (dünner als die Verbindungslinie mit 3px) – nie däuser.
-    || [...(repSvg + repSvg2).matchAll(/<path [^>]*stroke-width="(\d+)"/g)]
-      .some((m) => !['2', '5'].includes(m[1]))
-    || !/ width="1100"/.test(repSvg) || !/ width="1100"/.test(repSvg2)
-    || !(repClear >= 12) || !(repClear2 >= 12)) {
-    console.log('FAIL ABC: Wiederholung (repeats/Bogen)',
-      JSON.stringify(akk.info.repeats), JSON.stringify(akkTwo.info.repeats),
-      'clear', repClear, repClear2); ok = false;
-  } else console.log('PASS ABC: Wiederholungs-Bogen (:| → Bezierkurve, rot/blau, freier Lauf)');
-
-  // Bogen nach innen:Melodie pendelt am rechten Seitenrand (Quere durch
-  // das Notentext-Netz ist verbochen, rechts ist kein Platz bis zum
-  // Seitenrand), muss der Wiederholungs-Bogen in die freie Mitte (nach
-  // links) laufen – niemals über den Seitenrand hinaus.
-  const hi = abcToMelody(['X:1', 'L:1/4', 'M:4/4', 'K:C', 'V:RH', "e'' f'' g'' e'' g''4:|"].join('\n'));
-  const hiSvg = generateVeehSvg('t', '', hi.melody, { repeats: hi.info.repeats });
-  const hiArc = /<path d="(M [^"]+)"/.exec(hiSvg);
-  const hiN = hiArc ? hiArc[1].match(/-?[\d.]+/g).map(Number) : [];
-  let hiMinX = Infinity, hiMaxX = -Infinity;
-  {
-    let px = hiN[0], py = hiN[1];
-    for (let i = 2; i + 5 < hiN.length; i += 6) {
-      const [c1x, c1y, c2x, c2y, qx, qy] = hiN.slice(i, i + 6);
-      for (let j = 0; j <= 48; j++) {
-        const t = j / 48, mt = 1 - t;
-        const x = mt ** 3 * px + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t ** 3 * qx;
-        hiMinX = Math.min(hiMinX, x);
-        hiMaxX = Math.max(hiMaxX, x);
-      }
-      px = qx; py = qy;
-    }
+      !== '[{"start":0,"end":16,"voice":0},{"start":0,"end":16,"voice":1}]') {
+    console.log('FAIL ABC: Wiederholung (info.repeats)',
+      JSON.stringify(akk.info.repeats), JSON.stringify(akkTwo.info.repeats)); ok = false;
+  } else {
+    const repSvg = generateVeehSvg('t', '', akk.melody);
+    if (repSvg.includes('<path')) {
+      console.log('FAIL ABC: Wiederholungs-Bogen im SVG (sollte entfallen)'); ok = false;
+    } else console.log('PASS ABC: info.repeats erfasst; Blatt ohne Wiederholungs-Bogen');
   }
-  const hiFirstX = Math.min(...[...hiSvg.matchAll(/<circle cx="([\d.-]+)"/g)].map((c) => +c[1]));
-  const hiClear = arcClear(hiSvg);
-  if (!hiArc || !(hiClear >= 12) || !(hiMaxX <= 1086) || !(hiMinX <= hiFirstX - 30)) {
-    console.log('FAIL ABC: Wiederholung nach innen (kein Platz rechts)',
-      'clear', hiClear, 'minX', hiMinX, 'maxX', hiMaxX, 'firstX', hiFirstX); ok = false;
-  } else console.log('PASS ABC: Wiederholungs-Bogen nach innen (läuft links um, wenn rechts kein Platz)');
 
   // Fehlerfälle: leere Datei und unbekannte Stimme
   try {
@@ -1034,38 +1204,44 @@ import { lilypondToMelody } from '../js/lilypond.js';
   const s = (r) => r.melody.map((m) => `${m.note}/${m.beats}`).join(' ');
   let ok = true;
 
-  // Absolute Lage: c = C4 (MIDI 60); Taktgrenzen aus 4/4 + | -Strich
+  // Absolute Lage wie in echtem LilyPond: c = C3 (MIDI 48), c' = C4 (MIDI 60);
+  // Taktgrenzen aus 4/4 + | -Strich. c–a liegen unter dem Harfen-Umfang →
+  // autoShift +12, die Veeh-Namen bleiben daher c'…a'.
   const abs = lilypondToMelody('\\version "2.24.0"\n{ c4 d e f g2 a2 | }\n');
   if (s(abs) !== "c'/1 d'/1 e'/1 f'/1 g'/2 a'/2"
     || JSON.stringify(abs.info.barBeats) !== '[0,4,8]' || abs.info.totalBeats !== 8
-    || abs.info.autoShift !== 0 || JSON.stringify(abs.info.range) !== '[60,69]'
+    || abs.info.autoShift !== 12 || JSON.stringify(abs.info.range) !== '[48,57]'
     || JSON.stringify(abs.info.meters) !== '["4/4"]' || abs.info.totalOnsets !== 6
     || abs.info.measures !== 2 || abs.info.kind !== 'lilypond') {
     console.log('FAIL LilyPond: absolut', s(abs), JSON.stringify(abs.info)); ok = false;
-  } else console.log('PASS LilyPond: absolute Lage (c = C4), Taktgrenzen, range');
+  } else console.log('PASS LilyPond: absolute Lage (c = C3, c\' = C4), Taktgrenzen, range');
 
   // Takt-Auswahl (wie bei ABC): „Ab Takt" schneidet den Ausschnitt,
-  // barBeats relativ zum ersten Takt des Ausschnitts
+  // barBeats relativ zum ersten Takt des Ausschnitts. g2/a2 liegen in der
+  // c = C3-Lage im Harfen-Umfang → keine Oktavierung (Namen g/a)
   const lcut = lilypondToMelody('\\version "2.24.0"\n{ c4 d e f | g2 a2 | }\n',
     { firstBar: 2 });
-  if (s(lcut) !== "g'/2 a'/2" || lcut.info.measures !== 1
+  if (s(lcut) !== "g/2 a/2" || lcut.info.measures !== 1
     || lcut.info.fileMeasures !== 2
     || JSON.stringify(lcut.info.barBeats) !== '[0,4]') {
     console.log('FAIL LilyPond: Takt-Auswahl', s(lcut),
       JSON.stringify(lcut.info.barBeats)); ok = false;
   } else console.log('PASS LilyPond: Takt-Auswahl (Ab Takt, Ausschnitt relativ)');
 
-  // \relative: Verkettung vom Vorgänger; ~ verlängert die Haltezeit
+  // \relative: Verkettung vom Vorgänger; ~ verlängert die Haltezeit.
+  // Anker c' = C4 (MIDI 60) → Kette 60–67, im Harfen-Umfang (autoShift 0)
   const rel = lilypondToMelody("\\relative c' { c4 d e f | g2 ~ g2 | }\n");
-  if (s(rel) !== "c''/1 d''/1 e''/1 f''/1 g''/4"
+  if (s(rel) !== "c'/1 d'/1 e'/1 f'/1 g'/4"
     || JSON.stringify(rel.info.barBeats) !== '[0,4,8]' || rel.info.totalBeats !== 8
-    || JSON.stringify(rel.info.range) !== '[72,79]' || rel.info.autoShift !== 0) {
+    || JSON.stringify(rel.info.range) !== '[60,67]' || rel.info.autoShift !== 0) {
     console.log('FAIL LilyPond: relativ', s(rel), JSON.stringify(rel.info)); ok = false;
   } else console.log('PASS LilyPond: \\relative (Kette vom Vorgänger) + Bindung');
 
-  // \key f \major: b erhält das Vorzeichen (B♭4 = 70, Notation „b")
+  // \key f \major: b erhält das Vorzeichen (B♭3 = 58, Notation „b");
+  // c-Lage (f = 53) → autoShift +12, die Namen bleiben f'…b'
   const key = lilypondToMelody('\\key f \\major { f g a b | }\n');
-  if (s(key) !== "f'/1 g'/1 a'/1 b'/1" || JSON.stringify(key.info.range) !== '[65,70]') {
+  if (s(key) !== "f'/1 g'/1 a'/1 b'/1" || JSON.stringify(key.info.range) !== '[53,58]'
+    || key.info.autoShift !== 12) {
     console.log('FAIL LilyPond: \\key f \\major', s(key), JSON.stringify(key.info.range)); ok = false;
   } else console.log('PASS LilyPond: \\key f \\major (b → b)');
 
@@ -1110,13 +1286,14 @@ import { lilypondToMelody } from '../js/lilypond.js';
     console.log('FAIL LilyPond: \\time 3/4', JSON.stringify(t34.info)); ok = false;
   } else console.log('PASS LilyPond: \\time 3/4 (3-Schläge-Takte)');
 
-  // Explizite Oktavmarken werden übernommen; passt die Lage nicht, Oktavierung
+  // Explizite Oktavmarken werden übernommen; passt die Lage nicht, Oktavierung.
+  // Anker c = C3 → c, = C2 (36); Harfen-Umfang erst ab 55 → Oktavierung +24
   const relLow = lilypondToMelody('\\relative c { c, d e f | }\n');
-  if (JSON.stringify(relLow.info.range) !== '[48,53]' || relLow.info.autoShift !== 12
-    || relLow.info.octaveShift !== 12) {
+  if (JSON.stringify(relLow.info.range) !== '[36,41]' || relLow.info.autoShift !== 24
+    || relLow.info.octaveShift !== 24) {
     console.log('FAIL LilyPond: Oktavmarken', JSON.stringify(relLow.info.range),
       relLow.info.autoShift, relLow.info.octaveShift); ok = false;
-  } else console.log('PASS LilyPond: Oktavmarken (c, = C3) + automatische Oktavierung +12');
+  } else console.log('PASS LilyPond: Oktavmarken (c, = C2) + automatische Oktavierung +24');
 
   // Kopfzeile/Titel aus \header + Fehlerfälle
   const head = lilypondToMelody('\\header { title = "Test" }\\score { { c4 d4 | } }\n');
@@ -1234,7 +1411,7 @@ import {
   // SVG mit Solo-37-Saizensatz: 37 Labels, Kopfzeilen-Druckangabe, Querformat
   const svgSolo = generateVeehSvg('T', 'U',
     HAENSCHEN_KLEIN.map(([n, b, l]) => (n === 'PAUSE' ? ['PAUSE', b, l] : [solo.noteToString[n] ? n : 'PAUSE', b, l])),
-    { dx: solo.dx, dyQuarter: 30, fitHeight: solo.pageHeight, barLabels: false,
+    { dx: solo.dx, dyQuarter: 30, fitHeight: solo.pageHeight,
       stringNames: solo.stringNames, noteToString: solo.noteToString,
       printStringMm: solo.printStringMm, left: solo.left });
   const labels = (svgSolo.match(/class="str"/g) || []).length;
@@ -1242,7 +1419,7 @@ import {
   if (!svgSolo.includes('Linie 1→37 = 41,4 cm (36 × 11,50 mm)')) {
     console.log('FAIL Profile: SVG Druckangabe', (svgSolo.match(/Druckbreite[^<]*/) || [])[0]); ok = false;
   }
-  if (!svgSolo.includes('Kalibrierlinie · Saite 1 (g,)')) {
+  if (!svgSolo.includes('>Saite 1</text>')) {
     console.log('FAIL Profile: SVG Kalibrierlinie'); ok = false;
   }
   if (!svgSolo.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1100"')) {
@@ -1277,4 +1454,1141 @@ import {
   } else if (ok) console.log('PASS Profile: planPlayback mit profil-eigener noteToMidi');
 
   if (ok) console.log('PASS Profile: Harfen-Profile komplett (3 Saitensätze, 11,5 mm, Umfangs-Filter, Papierformat-Wahl)');
+}
+
+// 13) Dolmetscher – Phase 1: neutrale Score-IR (score.js) + Roh-Modus
+//     (opts.raw) aller Parser. Kein Harfen-Fit, keine Veeh-Namen; die
+//     events gehen 1:1 ins Score-Modell. Fixtures sind inline (keine
+//     externen Dateien), damit die Suite ohne Abhängigkeiten läuft.
+import { midiToSpelling, spellingToMidi, parseMeterLabel, normalizeScore, measuresOf, scoreTotalBeats, melodyToScore } from '../js/score.js';
+{
+  let ok = true;
+  const fail = (w) => { console.log(`FAIL Dolmetscher-IR: ${w}`); ok = false; process.exitCode = 1; };
+
+  // --- score.js: Schreibweise ↔ MIDI (wissenschaftliche Oktave: C4 = 60) ---
+  if (JSON.stringify(midiToSpelling(60)) !== JSON.stringify({ step: 'c', alter: 0, octave: 4 })) {
+    fail('midiToSpelling(60) ≠ c/0/4');
+  }
+  if (JSON.stringify(midiToSpelling(70, -2)) !== JSON.stringify({ step: 'b', alter: -1, octave: 4 })) {
+    fail('midiToSpelling(70, −2) ≠ b/−1/4 (B in B-Dur)');
+  }
+  if (spellingToMidi('c', 0, 4) !== 60 || spellingToMidi('b', -1, 4) !== 70) {
+    fail('spellingToMidi-Kehrwert');
+  }
+  let rtOk = true;
+  for (let m = 40; m <= 96; m++) {
+    const sp = midiToSpelling(m);
+    if (spellingToMidi(sp.step, sp.alter, sp.octave) !== m) { rtOk = false; break; }
+  }
+  if (!rtOk) fail('Kehrwert midiToSpelling↔spellingToMidi (40–96)');
+
+  // --- score.js: Taktart + normalizeScore/measuresOf ---
+  if (JSON.stringify(parseMeterLabel('6/8')) !== JSON.stringify({ beats: 6, beatType: 8 })) {
+    fail('parseMeterLabel(6/8)');
+  }
+  const nSorted = normalizeScore({ voices: [{ events: [{ t: 2, dur: 1, midi: 60 }, { t: 0, dur: 1, midi: 62 }] }] });
+  if (nSorted.voices[0].events[0].t !== 0 || nSorted.voices[0].events[0].midi !== 62) {
+    fail('normalizeScore sortiert Events');
+  }
+  if (JSON.stringify(nSorted.meta.meters) !== JSON.stringify([{ beats: 4, beatType: 4 }])) {
+    fail('normalizeScore Default-Taktart 4/4');
+  }
+  const nMeas = normalizeScore({ meta: { meters: [{ beats: 4, beatType: 4 }] },
+    voices: [{ id: '0', events: [{ t: 0, dur: 4, midi: 60 }, { t: 4, dur: 2, midi: 62 }] }] });
+  if (measuresOf(nMeas).length !== 2 || scoreTotalBeats(nMeas) !== 6) {
+    fail('measuresOf/scoreTotalBeats (6 Schläge in 4/4 → 2 Takte)');
+  }
+
+  // --- ABC raw: eine Stimme, Tonart F (keyFifths −1), b → B♭ (82) ---
+  const abcR = abcToMelody('X:1\nT:IR-Test\nL:1/4\nM:4/4\nQ:1/4=108\nK:F\nf g a b | c2 d2 | e2- e2 | Z |\n', { raw: true });
+  const abcEv = abcR.score.voices[0].events;
+  if (abcR.score.voices.length !== 1
+    || abcR.score.meta.keyFifths !== -1
+    || abcR.score.meta.title !== 'IR-Test'
+    || abcR.score.meta.tempoBpm !== 108
+    || JSON.stringify(abcR.score.meta.meters) !== JSON.stringify([{ beats: 4, beatType: 4 }])
+    || abcEv.map((e) => e.midi).join(',') !== '77,79,81,82,72,74,76,'
+    || abcEv[3].step !== 'b' || abcEv[3].alter !== -1 || abcEv[3].octave !== 5
+    || abcEv[7].midi !== null || abcEv[7].dur !== 4) {
+    fail('ABC raw ' + JSON.stringify(abcEv));
+  } else {
+    // Kehrwert: jede Notation muss auf ihre midi-Tonhöhe zurückführen
+    const rtAbc = abcEv.filter((e) => e.midi !== null)
+      .every((e) => spellingToMidi(e.step, e.alter, e.octave) === e.midi);
+    if (!rtAbc) fail('ABC raw: Notation→MIDI-Kehrwert');
+    else console.log('PASS Dolmetscher-IR: ABC raw (Tonart F, B♭=82, Q-Tempo, Pause midi:null)');
+  }
+
+  // --- ABC raw: zwei Stimmen (voice + voice2) → zwei IR-Stimmen ---
+  const twoV = 'X:1\nT:Zwei\nL:1/4\nM:4/4\nK:C\nV:1 nm="RH"\nC D E F | G2 A2 |\nV:2 nm="LH"\nG,2 A,2 |\n';
+  const abcR2 = abcToMelody(twoV, { voice: '1', voice2: '2', raw: true });
+  const v0 = abcR2.score.voices[0], v1 = abcR2.score.voices[1];
+  if (abcR2.score.voices.length !== 2
+    || v0.name !== 'RH' || v1.name !== 'LH'
+    || v0.events.map((e) => e.midi).join(',') !== '60,62,64,65,67,69'
+    || v1.events.map((e) => e.midi).join(',') !== '55,57'
+    || !abcR2.info.twoVoices || abcR2.info.voice !== '1' || abcR2.info.voice2 !== '2') {
+    fail('ABC raw zwei Stimmen ' + JSON.stringify(abcR2.score.voices.map((v) => v.events.map((e) => e.midi))));
+  } else {
+    console.log('PASS Dolmetscher-IR: ABC raw zwei Stimmen (RH/LH-Namen, getrennte events)');
+  }
+
+  // --- MusicXML raw: B-Dur (fifths −2), B4 → 70 (b/−1), Pause als Zeitachse ---
+  const mxR = musicXmlToMelody(`<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>IR</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><key><fifths>-2</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type></note>
+      <note><rest/><duration>2</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>`, { raw: true });
+  const mxEv = mxR.score.voices[0].events;
+  if (mxR.score.meta.keyFifths !== -2
+    || JSON.stringify(mxR.score.meta.meters) !== JSON.stringify([{ beats: 4, beatType: 4 }])
+    || mxEv[0].midi !== 70 || mxEv[0].step !== 'b' || mxEv[0].alter !== -1 || mxEv[0].octave !== 4
+    || mxEv[0].dur !== 1
+    || mxEv[1].midi !== 72 || mxEv[1].t !== 1) {
+    fail('MusicXML raw ' + JSON.stringify(mxEv));
+  } else {
+    console.log('PASS Dolmetscher-IR: MusicXML raw (B-Dur, B♭4=70, keyFifths −2)');
+  }
+
+  // --- LilyPond raw: \key g \major (fifths 1), \time 3/4, \tempo, Titel ---
+  const lilyR = lilypondToMelody('\\header { title = "IR" }\n{ \\key g \\major \\time 3/4 \\tempo 4 = 96 g8 a b c4 d e | f2. | }', { raw: true });
+  const lilyEv = lilyR.score.voices[0].events;
+  const lilyNotes = lilyEv.filter((e) => e.midi !== null);
+  if (lilyR.score.meta.keyFifths !== 1
+    || lilyR.score.meta.title !== 'IR'
+    || lilyR.score.meta.tempoBpm !== 96
+    || JSON.stringify(lilyR.score.meta.meters) !== JSON.stringify([{ beats: 3, beatType: 4 }])
+    || lilyNotes.slice(0, 3).map((e) => e.midi).join(',') !== '55,57,59') {
+    fail('LilyPond raw ' + JSON.stringify(lilyR.score.meta) + ' ' + JSON.stringify(lilyNotes.slice(0, 3).map((e) => e.midi)));
+  } else {
+    const rtLily = lilyNotes.every((e) => spellingToMidi(e.step, e.alter, e.octave) === e.midi);
+    if (!rtLily) fail('LilyPond raw: Notation→MIDI-Kehrwert');
+    else console.log('PASS Dolmetscher-IR: LilyPond raw (\\key g, \\time 3/4, \\tempo 96, Titel)');
+  }
+
+  // --- mscz raw: nur numerische Tonhöhen (keine Notation), Taktart aus TimeSig ---
+  const mscx = `<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.00">
+  <Score>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note></Chord>
+          <Chord><durationType>quarter</durationType><Note><pitch>62</pitch></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>`;
+  const mscxEnc = new TextEncoder().encode(mscx);
+  const msczR = await msczToMelody(
+    mscxEnc.buffer.slice(mscxEnc.byteOffset, mscxEnc.byteOffset + mscxEnc.byteLength),
+    { staff: 1, bars: 1, raw: true });
+  const mscEv = msczR.score.voices[0].events;
+  if (msczR.score.voices.length !== 1
+    || mscEv.map((e) => e.midi).join(',') !== '60,62'
+    || mscEv.some((e) => e.step !== undefined) // mscz liefert keine Notation
+    || JSON.stringify(msczR.score.meta.meters) !== JSON.stringify([{ beats: 4, beatType: 4 }])) {
+    fail('mscz raw ' + JSON.stringify(mscEv));
+  } else {
+    console.log('PASS Dolmetscher-IR: mscz raw (numerische Tonhöhen, keine Notation, TimeSig 4/4)');
+  }
+
+  if (ok) console.log('PASS Dolmetscher-IR: score.js-Helfer + Roh-Modus aller Parser');
+}
+
+// 14) Dolmetscher – Phase 2: Round-Trip-Tests (neutrale IR → Exporter →
+//     Referenz-Parser). ABC und LilyPond verschlucken Bindungen über den
+//     Taktstrich und vereinigen sie wieder (ein Ereignis); MusicXML ignoriert
+//     <tie> (gebundene Noten bleiben zwei Events – der Vergleich fasst auf
+//     beiden Seiten zusammenhängende gleichhohe Noten zusammen); MIDI wird
+//     über Note-On/Off-Paare geprüft. Fixtures inline (keine externen
+//     Dateien), damit die Suite ohne Abhängigkeiten läuft.
+import { exportAbc } from '../js/export-abc.js';
+import { exportLilypond } from '../js/export-lilypond.js';
+import { exportMusicXml } from '../js/export-musicxml.js';
+import { exportMidi } from '../js/export-midi.js';
+{
+  let ok = true;
+  const fail = (w) => { console.log(`FAIL Round-Trip: ${w}`); ok = false; process.exitCode = 1; };
+
+  // --- Vergleichswerkzeuge -------------------------------------------------
+  // t/dur auf 1e-5 gerundet: die Parser akkumulieren round6-Werte, Tuplet-
+  // Onsets driften um ~1e-6. Pausen = explizite midi:null-Events + Lücken
+  // vor/zwischen/nach den Noten bis zum Zeilenende; zusammenhängende
+  // Intervalle werden verschmolzen. Auffüll-Reste unter 1e-4 Schlägen
+  // verwerfen wir – das ist Parser-Drift bei Tuplets, keine echte Pause
+  // (echte Pausen sind mindestens 1/256 ≈ 0,0039 Schläge).
+  const round5 = (x) => Math.round(x * 1e5) / 1e5;
+  const canon = (events, withSpelling, totalEnd) => {
+    const notes = [];
+    const rests = [];
+    for (const e of events) {
+      if (e.midi === null) rests.push([round5(e.t), round5(e.t + e.dur)]);
+      else notes.push({
+        t: round5(e.t), dur: round5(e.dur), midi: e.midi, chord: !!e.chord,
+        ...(withSpelling ? { step: e.step, alter: e.alter || 0, octave: e.octave } : {}),
+      });
+    }
+    notes.sort((a, b) => a.t - b.t || a.dur - b.dur || a.midi - b.midi);
+    if (notes.length) {
+      if (notes[0].t > 1e-6) rests.push([0, round5(notes[0].t)]);
+      for (let i = 1; i < notes.length; i++) {
+        const prevEnd = notes[i - 1].t + notes[i - 1].dur;
+        if (notes[i].t > prevEnd + 1e-6) rests.push([round5(prevEnd), round5(notes[i].t)]);
+      }
+      const lastEnd = notes[notes.length - 1].t + notes[notes.length - 1].dur;
+      if (lastEnd < totalEnd - 1e-6) rests.push([round5(lastEnd), round5(totalEnd)]);
+    }
+    rests.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const iv of rests) {
+      if (iv[1] - iv[0] < 1e-4) continue; // Drift-Auffüllung, keine echte Pause
+      const last = merged[merged.length - 1];
+      if (last && iv[0] <= last[1] + 1e-5) last[1] = Math.max(last[1], iv[1]);
+      else merged.push([iv[0], iv[1]]);
+    }
+    return JSON.stringify({ notes, rests: merged });
+  };
+  const checkCanon = (name, orig, re, withSpelling, totalEnd) => {
+    const a = canon(orig, withSpelling, totalEnd), b = canon(re, withSpelling, totalEnd);
+    if (a !== b) { fail(name); console.log(`  orig: ${a}\n  re  : ${b}`); }
+    else console.log(`PASS Round-Trip: ${name}`);
+  };
+  const checkMeta = (name, orig, re) => {
+    const f = (m) => JSON.stringify({ t: m.title ?? null, k: m.keyFifths ?? null, m: m.meters, q: m.tempoBpm ?? null });
+    if (f(orig) !== f(re)) fail(`meta ${name}: ${f(orig)} ≠ ${f(re)}`);
+    else console.log(`PASS Round-Trip: meta ${name}`);
+  };
+
+  // MusicXML-Variante: der Parser ignoriert <tie> – gebundene Noten bleiben
+  // zwei Events. Auf beiden Seiten werden zusammenhängende gleichhohe
+  // Hauptnoten verschmolzen und Akkordtöne nach Tonhöhe dedupliziert (ein
+  // gebundener Akkord erscheint in jedem Bindungs-Fragment).
+  const canonMxl = (events, withSpelling, totalEnd) => {
+    const groups = [];
+    for (const e of events) {
+      const last = groups[groups.length - 1];
+      if (last && Math.abs(e.t - last.t) < 1e-6) last.tones.push(e);
+      else groups.push({ t: e.t, tones: [e] });
+    }
+    const rests = [];
+    for (const g of groups) for (const e of g.tones) {
+      if (e.midi === null) rests.push([round5(e.t), round5(e.t + e.dur)]);
+    }
+    const mains = [];
+    for (const g of groups) {
+      const real = g.tones.filter((e) => e.midi !== null);
+      if (!real.length) continue;
+      const main = real.find((e) => e.dur > 0) || real[0];
+      mains.push({ t: g.t, dur: main.dur, midi: main.midi,
+        chords: real.filter((e) => e !== main), spelling: main });
+    }
+    mains.sort((a, b) => a.t - b.t);
+    const merged = [];
+    for (const m of mains) {
+      const last = merged[merged.length - 1];
+      if (last && Math.abs(last.t + last.dur - m.t) < 1e-6 && last.midi === m.midi) {
+        last.dur += m.dur;
+        for (const c of m.chords) {
+          if (!last.chords.some((x) => x.midi === c.midi)) last.chords.push(c);
+        }
+      } else merged.push({ ...m });
+    }
+    const notes = [];
+    for (const m of merged) {
+      const sp = withSpelling ? { step: m.spelling.step, alter: m.spelling.alter || 0, octave: m.spelling.octave } : null;
+      notes.push({ t: round5(m.t), dur: round5(m.dur), midi: m.midi, chord: false, ...(sp || {}) });
+      for (const c of m.chords) {
+        const csp = withSpelling ? { step: c.step, alter: c.alter || 0, octave: c.octave } : null;
+        notes.push({ t: round5(m.t), dur: 0, midi: c.midi, chord: true, ...(csp || {}) });
+      }
+    }
+    notes.sort((a, b) => a.t - b.t || a.dur - b.dur || a.midi - b.midi);
+    if (notes.length) {
+      if (notes[0].t > 1e-6) rests.push([0, round5(notes[0].t)]);
+      for (let i = 1; i < notes.length; i++) {
+        const prevEnd = notes[i - 1].t + notes[i - 1].dur;
+        if (notes[i].t > prevEnd + 1e-6) rests.push([round5(prevEnd), round5(notes[i].t)]);
+      }
+      const lastEnd = notes[notes.length - 1].t + notes[notes.length - 1].dur;
+      if (lastEnd < totalEnd - 1e-6) rests.push([round5(lastEnd), round5(totalEnd)]);
+    }
+    rests.sort((a, b) => a[0] - b[0]);
+    const mergedR = [];
+    for (const iv of rests) {
+      if (iv[1] - iv[0] < 1e-4) continue; // Drift-Auffüllung, keine echte Pause
+      const last = mergedR[mergedR.length - 1];
+      if (last && iv[0] <= last[1] + 1e-5) last[1] = Math.max(last[1], iv[1]);
+      else mergedR.push([iv[0], iv[1]]);
+    }
+    return JSON.stringify({ notes, rests: mergedR });
+  };
+  const checkMxl = (name, orig, re, withSpelling, totalEnd) => {
+    const a = canonMxl(orig, withSpelling, totalEnd), b = canonMxl(re, withSpelling, totalEnd);
+    if (a !== b) { fail(name); console.log(`  orig: ${a}\n  re  : ${b}`); }
+    else console.log(`PASS Round-Trip: ${name}`);
+  };
+
+  // MIDI: Note-On/Off-Paare lesen (parseOnsets liefert nur Note-Ons). Unser
+  // Exporter schreibt keine anderen Kanäle als Note-Events + Meta.
+  const readPairs = (bytes) => {
+    const b = new Uint8Array(bytes);
+    const td = new TextDecoder('ascii');
+    if (td.decode(b.slice(0, 4)) !== 'MThd') throw new Error('kein MIDI (MThd fehlt)');
+    const fmt = (b[8] << 8) | b[9];
+    const ntrk = (b[10] << 8) | b[11];
+    const div = (b[12] << 8) | b[13];
+    let i = 14;
+    const pairs = [];
+    for (let t = 0; t < ntrk; t++) {
+      if (td.decode(b.slice(i, i + 4)) !== 'MTrk') throw new Error(`MTrk-Erwartung (Spur ${t})`);
+      const len = (b[i + 4] << 24) | (b[i + 5] << 16) | (b[i + 6] << 8) | b[i + 7];
+      i += 8;
+      const end = i + len;
+      let tick = 0;
+      let status = 0;
+      const open = new Map();
+      while (i < end) {
+        let dl = 0;
+        for (;;) { const x = b[i++]; dl = (dl << 7) | (x & 0x7F); if (!(x & 0x80)) break; }
+        tick += dl;
+        let ev = b[i++];
+        if (ev & 0x80) {
+          status = ev;
+          if (ev === 0xFF) { // Meta-Event überspringen
+            b[i++]; // Meta-Typ
+            let mlen = 0;
+            for (;;) { const x = b[i++]; mlen = (mlen << 7) | (x & 0x7F); if (!(x & 0x80)) break; }
+            i += mlen;
+            continue;
+          }
+          ev = b[i++];
+        }
+        const type = status & 0xF0;
+        const ch = status & 0x0F;
+        if (type === 0x90 && ev > 0) {
+          const vel = b[i++];
+          open.set(ch + ':' + ev, { tick, vel });
+        } else if (type === 0x80 || (type === 0x90 && ev === 0)) {
+          b[i++]; // Velozybyte (note-off) bzw. 0 (note-on vel 0)
+          const key = ch + ':' + ev;
+          const st = open.get(key);
+          if (st) { pairs.push({ ch, pitch: ev, on: st.tick, off: tick, vel: st.vel }); open.delete(key); }
+        } else {
+          throw new Error(`unerwarteter Event-Typ 0x${type.toString(16)} bei Tick ${tick}`);
+        }
+      }
+      if (open.size) throw new Error(`Spur ${t}: ${open.size} offene Noten`);
+    }
+    return { fmt, ntrk, div, pairs };
+  };
+  // Original-Seite: IR → erwartete Paare (Tick = Schläge × 480). Onset-
+  // Gruppen: der Hauptton (dur > 0) trägt die Zeit, Akkordtöne teilen Onset
+  // und Ende. Velocity-Default des Exporters: 80.
+  const expectedPairs = (score, TPQ = 480) => {
+    const out = [];
+    score.voices.forEach((v, vi) => {
+      const ch = vi & 0x0F;
+      const groups = [];
+      for (const e of v.events) {
+        const last = groups[groups.length - 1];
+        if (last && Math.abs(e.t - last.t) < 1e-6) last.tones.push(e);
+        else groups.push({ t: e.t, tones: [e] });
+      }
+      for (const g of groups) {
+        const main = g.tones.find((e) => e.midi !== null && e.dur > 0)
+          || g.tones.find((e) => e.midi !== null);
+        if (!main || main.midi === null) continue; // Pause
+        const on = Math.round(g.t * TPQ);
+        const off = Math.max(on + 1, Math.round((g.t + main.dur) * TPQ));
+        for (const tone of g.tones) {
+          if (tone.midi === null) continue;
+          out.push({ ch, pitch: tone.midi, on, off, vel: 80 });
+        }
+      }
+    });
+    return out;
+  };
+  const checkPairs = (name, exp, got) => {
+    const key = (p) => `${p.ch}:${p.pitch}:${p.on}:${p.off}:${p.vel}`;
+    const a = exp.map(key).sort().join('\n');
+    const b = got.map(key).sort().join('\n');
+    if (a !== b) { fail(name); console.log(`  exp: ${a}\n  got: ${b}`); }
+    else console.log(`PASS Round-Trip: ${name}`);
+  };
+
+  // --- ABC: zwei benannte Stimmen; Bindung über den Taktstrich, Akkord,
+  //     Pause + Lücke (Stimme 1), Terzenviertel (Stimme 2); Kopf: Titel,
+  //     C-Dur, 4/4, Tempo 120 ---
+  const rtAbc = {
+    meta: { title: 'Round-Trip', keyFifths: 0, meters: [{ beats: 4, beatType: 4 }], tempoBpm: 120 },
+    voices: [
+      { id: '0', name: 'Rechte Hand', events: [
+        { t: 0, dur: 1, midi: 60, step: 'c', alter: 0, octave: 4 },
+        { t: 1, dur: 0.5, midi: 62, step: 'd', alter: 0, octave: 4 },
+        { t: 1.5, dur: 0.5, midi: 64, step: 'e', alter: 0, octave: 4 },
+        { t: 2, dur: 1, midi: 65, step: 'f', alter: 0, octave: 4 },
+        { t: 2, dur: 0, midi: 69, chord: true, step: 'a', alter: 0, octave: 4 },
+        { t: 3, dur: 2, midi: 67, step: 'g', alter: 0, octave: 4 }, // über Taktstrich
+        { t: 5, dur: 1, midi: null },
+        { t: 6, dur: 0.5, midi: 72, step: 'c', alter: 0, octave: 5 },
+        { t: 7, dur: 1, midi: 74, step: 'd', alter: 0, octave: 5 }, // Lücke 6,5–7
+      ] },
+      { id: '1', name: 'Linke Hand', events: [
+        { t: 0, dur: 4, midi: 48, step: 'c', alter: 0, octave: 3 },
+        { t: 4, dur: 1 / 3, midi: 52, step: 'e', alter: 0, octave: 3 },
+        { t: 4 + 1 / 3, dur: 1 / 3, midi: 55, step: 'g', alter: 0, octave: 3 },
+        { t: 4 + 2 / 3, dur: 1 / 3, midi: 59, step: 'b', alter: 0, octave: 3 },
+        { t: 5, dur: 3, midi: 60, step: 'c', alter: 0, octave: 4 },
+      ] },
+    ],
+  };
+  const abcRt = abcToMelody(exportAbc(rtAbc), { raw: true, voice: '1', voice2: '2' });
+  if (!abcRt.info.twoVoices || abcRt.info.voice !== '1' || abcRt.info.voice2 !== '2'
+    || abcRt.score.voices[0].name !== 'Rechte Hand' || abcRt.score.voices[1].name !== 'Linke Hand') {
+    fail('ABC: zwei Stimmen/Namen (' + abcRt.score.voices.map((v) => v.name).join(',') + ')');
+  } else {
+    checkCanon('ABC v1 (Bindung, Akkord, Pause, Lücke)', rtAbc.voices[0].events, abcRt.score.voices[0].events, true, 8);
+    checkCanon('ABC v2 (Terzenviertel)', rtAbc.voices[1].events, abcRt.score.voices[1].events, true, 8);
+    checkMeta('ABC', rtAbc.meta, abcRt.score.meta);
+  }
+
+  // --- LilyPond A: Taktartenwechsel 4/4 → 3/4 → 4/4, zwei Stimmen
+  //     (midi-only; die Roh-Namen sind „Stimme <id>“ – nicht prüfen) ---
+  const rtLyA = {
+    meta: { keyFifths: 0, meters: [{ beats: 4, beatType: 4 }, { beats: 3, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 4, midi: 60 }, { t: 4, dur: 3, midi: 62 }, { t: 7, dur: 4, midi: 64 },
+      ] },
+      { id: '1', events: [
+        { t: 0, dur: 2, midi: 48 }, { t: 2, dur: 2, midi: 55 },
+        { t: 4, dur: 3, midi: 50 },
+        { t: 7, dur: 2, midi: 52 }, { t: 9, dur: 2, midi: 55 },
+      ] },
+    ],
+  };
+  const lyRtA = lilypondToMelody(exportLilypond(rtLyA), { raw: true, voice: '1', voice2: '2' });
+  checkCanon('LilyPond A v1 (Taktartenwechsel)', rtLyA.voices[0].events, lyRtA.score.voices[0].events, false, 11);
+  checkCanon('LilyPond A v2', rtLyA.voices[1].events, lyRtA.score.voices[1].events, false, 11);
+  checkMeta('LilyPond A', rtLyA.meta, lyRtA.score.meta);
+
+  // --- LilyPond B: Bindung über Taktstrich + Akkord + Pause + Lücke ---
+  const rtLyB = {
+    meta: { keyFifths: 0, meters: [{ beats: 4, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 2, midi: 60, step: 'c', alter: 0, octave: 4 },
+        { t: 2, dur: 4, midi: 62, step: 'd', alter: 0, octave: 4 }, // über Taktstrich
+        { t: 2, dur: 0, midi: 64, chord: true, step: 'e', alter: 0, octave: 4 },
+        { t: 6, dur: 1, midi: null },
+        { t: 7, dur: 1, midi: 67, step: 'g', alter: 0, octave: 4 },
+      ] },
+    ],
+  };
+  const lyRtB = lilypondToMelody(exportLilypond(rtLyB), { raw: true });
+  checkCanon('LilyPond B (Bindung, Akkord, Pause, Lücke)', rtLyB.voices[0].events, lyRtB.score.voices[0].events, true, 8);
+
+  // --- LilyPond C: G-Dur – F# (Tonart), F natur (explizit), F# wieder ---
+  const rtLyC = {
+    meta: { keyFifths: 1, meters: [{ beats: 4, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 1, midi: 66, step: 'f', alter: 1, octave: 4 },
+        { t: 1, dur: 1, midi: 65, step: 'f', alter: 0, octave: 4 },
+        { t: 2, dur: 1, midi: 66, step: 'f', alter: 1, octave: 4 },
+        { t: 3, dur: 1, midi: 67, step: 'g', alter: 0, octave: 4 },
+      ] },
+    ],
+  };
+  const lyRtC = lilypondToMelody(exportLilypond(rtLyC), { raw: true });
+  checkCanon('LilyPond C (G-Dur, Vorzeichen-Gedächtnis)', rtLyC.voices[0].events, lyRtC.score.voices[0].events, true, 4);
+
+  // --- MusicXML A: zwei Parts (Namen), Titel + Tempo; bars:100 (Default
+  //     wäre 4 – immer angeben!) ---
+  const rtMxA = {
+    meta: { title: 'Test', keyFifths: 0, meters: [{ beats: 4, beatType: 4 }], tempoBpm: 120 },
+    voices: [
+      { id: '0', name: 'Rechte Hand', events: [
+        { t: 0, dur: 1, midi: 60, step: 'c', alter: 0, octave: 4 },
+        { t: 1, dur: 1, midi: 62, step: 'd', alter: 0, octave: 4 },
+        { t: 2, dur: 2, midi: 64, step: 'e', alter: 0, octave: 4 },
+      ] },
+      { id: '1', name: 'Linke Hand', events: [
+        { t: 0, dur: 2, midi: 48, step: 'c', alter: 0, octave: 3 },
+        { t: 2, dur: 2, midi: 55, step: 'g', alter: 0, octave: 3 },
+      ] },
+    ],
+  };
+  const mxTextA = exportMusicXml(rtMxA);
+  const mxPart1 = musicXmlToMelody(mxTextA, { raw: true, part: 1, bars: 100 });
+  const mxPart2 = musicXmlToMelody(mxTextA, { raw: true, part: 2, bars: 100 });
+  if (mxPart1.score.voices[0].name !== 'Rechte Hand' || mxPart2.score.voices[0].name !== 'Linke Hand') {
+    fail('MusicXML: Part-Namen (' + mxPart1.score.voices[0].name + '/' + mxPart2.score.voices[0].name + ')');
+  } else {
+    checkMxl('MusicXML v1', rtMxA.voices[0].events, mxPart1.score.voices[0].events, true, 4);
+    checkMxl('MusicXML v2', rtMxA.voices[1].events, mxPart2.score.voices[0].events, true, 4);
+    checkMeta('MusicXML A', rtMxA.meta, mxPart1.score.meta);
+  }
+
+  // --- MusicXML B: Terzenviertel + punktierte Akkorddauer + Bindungs-
+  //     Zerlegung über den Taktstrich; endet auf Taktgrenze (8 Schläge) ---
+  const rtMxB = {
+    meta: { keyFifths: 0, meters: [{ beats: 4, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 1 / 3, midi: 60, step: 'c', alter: 0, octave: 4 },
+        { t: 1 / 3, dur: 1 / 3, midi: 62, step: 'd', alter: 0, octave: 4 },
+        { t: 2 / 3, dur: 1 / 3, midi: 64, step: 'e', alter: 0, octave: 4 },
+        { t: 1, dur: 1.5, midi: 67, step: 'g', alter: 0, octave: 4 },
+        { t: 1, dur: 0, midi: 71, chord: true, step: 'b', alter: 0, octave: 4 },
+        { t: 2.5, dur: 1.75, midi: 72, step: 'c', alter: 0, octave: 5 }, // 1,5 + 0,25
+        { t: 4.25, dur: 0.75, midi: 74, step: 'd', alter: 0, octave: 5 },
+        { t: 5, dur: 1, midi: 76, step: 'e', alter: 0, octave: 5 },
+        { t: 6, dur: 1, midi: 77, step: 'f', alter: 0, octave: 5 },
+        { t: 7, dur: 1, midi: 79, step: 'g', alter: 0, octave: 5 },
+      ] },
+    ],
+  };
+  const mxRtB = musicXmlToMelody(exportMusicXml(rtMxB), { raw: true, bars: 100 });
+  checkMxl('MusicXML B (Tuplet, Bindung, Akkord)', rtMxB.voices[0].events, mxRtB.score.voices[0].events, true, 8);
+
+  // --- MusicXML C: Taktartenwechsel (midi-only) ---
+  const rtMxC = {
+    meta: { keyFifths: 0, meters: [{ beats: 4, beatType: 4 }, { beats: 3, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 4, midi: 60 }, { t: 4, dur: 3, midi: 62 }, { t: 7, dur: 4, midi: 64 },
+      ] },
+    ],
+  };
+  const mxRtC = musicXmlToMelody(exportMusicXml(rtMxC), { raw: true, bars: 100 });
+  checkMxl('MusicXML C (Taktartenwechsel)', rtMxC.voices[0].events, mxRtC.score.voices[0].events, false, 11);
+  checkMeta('MusicXML C', rtMxC.meta, mxRtC.score.meta);
+
+  // --- MIDI A: zwei Stimmen → zwei Kanäle, Tempo; Dirigenten-Spur (Format 1,
+  //     3 Spuren, Division 480); parseOnsets liest die Datei fehlerfrei ---
+  const midiBytesA = exportMidi(rtMxA);
+  const midiRtA = readPairs(midiBytesA);
+  checkPairs('MIDI A (2 Stimmen, Tempo)', expectedPairs(rtMxA), midiRtA.pairs);
+  if (midiRtA.fmt === 1 && midiRtA.ntrk === 3 && midiRtA.div === 480) {
+    console.log('PASS Round-Trip: MIDI A Header (format 1, 3 Spuren, Division 480)');
+  } else {
+    fail(`MIDI A Header (${midiRtA.fmt}/${midiRtA.ntrk}/${midiRtA.div})`);
+  }
+  const onsA = parseOnsets(midiBytesA);
+  if (onsA.division === 480 && onsA.ons.length === 5) {
+    console.log('PASS Round-Trip: MIDI A parseOnsets (5 Onsets, Division 480)');
+  } else {
+    fail(`MIDI A parseOnsets (${onsA.division}/${onsA.ons.length})`);
+  }
+
+  // --- MIDI B: Akkord (geteilte On/Off-Zeiten) + Terzenviertel + Pause ---
+  const rtMidiB = {
+    meta: { keyFifths: 0, meters: [{ beats: 4, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 1, midi: 60, step: 'c', alter: 0, octave: 4 },
+        { t: 0, dur: 0, midi: 64, chord: true, step: 'e', alter: 0, octave: 4 },
+        { t: 1, dur: 1 / 3, midi: 62, step: 'd', alter: 0, octave: 4 },
+        { t: 1 + 1 / 3, dur: 1 / 3, midi: 64, step: 'e', alter: 0, octave: 4 },
+        { t: 2, dur: 2, midi: 67, step: 'g', alter: 0, octave: 4 },
+        { t: 4.5, dur: 1, midi: null },
+        { t: 5.5, dur: 1, midi: 72, step: 'c', alter: 0, octave: 5 },
+      ] },
+    ],
+  };
+  const midiRtB = readPairs(exportMidi(rtMidiB));
+  checkPairs('MIDI B (Akkord, Tuplet, Pause)', expectedPairs(rtMidiB), midiRtB.pairs);
+  const chordB = midiRtB.pairs.filter((p) => p.on === 0);
+  if (chordB.length === 2 && chordB[0].off === chordB[1].off) {
+    console.log('PASS Round-Trip: MIDI B Akkord (geteilte On/Off-Zeiten)');
+  } else {
+    fail('MIDI B Akkord ' + JSON.stringify(chordB));
+  }
+
+  // --- MIDI C: Taktartenwechsel (Dirigenten-Spur) + kein Tempo (Time-Sig-
+  //     Meta-Event muss wohlgeformt sein – parseOnsets überspringt es) ---
+  const rtMidiC = {
+    meta: { meters: [{ beats: 4, beatType: 4 }, { beats: 3, beatType: 4 }] },
+    voices: [
+      { id: '0', events: [
+        { t: 0, dur: 4, midi: 60 }, { t: 4, dur: 3, midi: 62 }, { t: 7, dur: 4, midi: 64 },
+      ] },
+    ],
+  };
+  const midiBytesC = exportMidi(rtMidiC);
+  const midiRtC = readPairs(midiBytesC);
+  checkPairs('MIDI C (Taktartenwechsel)', expectedPairs(rtMidiC), midiRtC.pairs);
+  try {
+    const onsC = parseOnsets(midiBytesC);
+    if (onsC.ons.length === 3) {
+      console.log('PASS Round-Trip: MIDI C Dirigenten-Spur (Time-Sig wohlgeformt)');
+    } else {
+      fail(`MIDI C parseOnsets (${onsC.ons.length} Onsets)`);
+    }
+  } catch (err) {
+    fail('MIDI C parseOnsets: ' + err.message);
+  }
+
+  if (ok) console.log('PASS Round-Trip: IR → ABC/LilyPond/MusicXML/MIDI → Parser (alle Round-Trips)');
+}
+
+// 15) Dolmetscher – Phase 3: melodyToScore (Veeh-Melodie → neutrale IR).
+//     Quelle ohne parsebaren Quelltext (Browser-Minimal-OMR) kennt nur die
+//     erkannte Melodie; die Helper rechnen die Veeh-Namen über das Harfen-
+//     Profil zurück in MIDI (Saite n = baseMidi + n − 1). Geprüft: Tonhöhen,
+//     sequentielle Onsets, Pausen (midi:null), Akkordtöne (beats=0 → dur:0 +
+//     chord), Fehler bei unbekannten Namen – plus Round-Trip IR → ABC → Roh-
+//     Parser (Dauern/Onsets/Tonhöhen bleiben erhalten).
+{
+  let ok = true;
+  const fail = (w) => { console.log(`FAIL melodyToScore: ${w}`); ok = false; process.exitCode = 1; };
+  const prof = HARP_PROFILES.standard25;
+  const nameOf = (midi) => Object.keys(prof.noteToString)
+    .find((k) => prof.noteToString[k] === midi - prof.baseMidi + 1);
+  const toMidi = (name) => prof.baseMidi + prof.noteToString[name] - 1;
+
+  // Fixture: 4/4, genau 4 Schläge – Note + Akkordton, Pause, punktierte
+  // Achtel-Gruppe, Viertel. C4/D4/E4/F4 liegen im Harfen-Umfang (55–79).
+  const melody = [
+    { note: nameOf(60), beats: 1 },
+    { note: nameOf(62), beats: 0 },
+    { note: 'PAUSE', beats: 0.5 },
+    { note: nameOf(64), beats: 1.5 },
+    { note: nameOf(65), beats: 1 },
+  ];
+  const score = melodyToScore(melody, {
+    baseMidi: prof.baseMidi, noteToString: prof.noteToString,
+  });
+  const evs = score.voices[0].events;
+  // Reihenfolge wie normalizeScore: gleicher Onset, erst der Akkordton
+  // (dur 0), dann der Hauptton.
+  const expect = [
+    { t: 0, dur: 0, midi: 62, chord: true },
+    { t: 0, dur: 1, midi: 60 },
+    { t: 1, dur: 0.5, midi: null },
+    { t: 1.5, dur: 1.5, midi: 64 },
+    { t: 3, dur: 1, midi: 65 },
+  ];
+  if (evs.length !== expect.length) {
+    fail(`Anzahl Events (${evs.length} statt ${expect.length})`);
+  } else {
+    for (let i = 0; i < expect.length; i++) {
+      const got = evs[i], want = expect[i];
+      if (got.t !== want.t || got.dur !== want.dur || got.midi !== want.midi
+        || !!got.chord !== !!want.chord) {
+        fail(`Event ${i}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
+      }
+    }
+  }
+  // Name→MIDI-Rückrechnung muss exakt sein (alle Saiten des Profils)
+  let namesOk = true;
+  for (const [name, s] of Object.entries(prof.noteToString)) {
+    if (toMidi(name) !== prof.baseMidi + s - 1) namesOk = false;
+  }
+  if (!namesOk) fail('Name→MIDI-Rückrechnung');
+  // Unbekannter Noten-Name → Fehler (nicht stillschweigend überspringen)
+  try {
+    melodyToScore([{ note: 'X9', beats: 1 }], {
+      baseMidi: prof.baseMidi, noteToString: prof.noteToString,
+    });
+    fail('unbekannter Name hätte werfen sollen');
+  } catch { /* erwartet */ }
+
+  // Round-Trip: IR → ABC-Export → Roh-Parser (Onsets/Dauern/Tonhöhen)
+  const abcText = exportAbc(score);
+  const { score: reScore } = abcToMelody(abcText, { raw: true });
+  const flat = (s) => s.voices[0].events
+    .map((e) => [Math.round(e.t * 1e5) / 1e5, Math.round(e.dur * 1e5) / 1e5, e.midi])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const a = JSON.stringify(flat(score)), b = JSON.stringify(flat(reScore));
+  if (a !== b) { fail(`ABC-Round-Trip:\n  orig: ${a}\n  re  : ${b}`); }
+
+  if (ok) console.log('PASS melodyToScore: Veeh-Melodie → IR (Tonhöhen, Onsets, Pause, Akkord) + ABC-Round-Trip');
+}
+
+// --- Zweite Stimme: mergeVoices – zwei Roh-Stimmen → Zeit-Modus-Melodie
+// mit gemeinsamem Versatz (Phase 1 „2. Stimme nachladen") ---------------
+import { mergeVoices, onsetSignature, matchPagesByGrid, matchDocPages, cutEventsAt } from '../js/merge.js';
+import { midiNoteName } from '../js/midi.js';
+
+{
+  let ok = true;
+  const fail = (msg) => { console.log('FAIL mergeVoices:', msg); ok = false; process.exitCode = 1; };
+
+  // Roh-Stimmen (IR-Events wie musicXmlToMelody({raw:true})):
+  // Stimme 1: C-Dur-Melodie (c'-d'-e'), Stimme 2: Baß (c-g)
+  const a = [
+    { t: 0, dur: 1, midi: 60 },
+    { t: 1, dur: 1, midi: 62 },
+    { t: 2, dur: 2, midi: 64 },
+  ];
+  const b = [
+    { t: 0, dur: 2, midi: 48 },
+    { t: 2, dur: 2, midi: 43 },
+  ];
+
+  // 1) Gemeinsamer Fit über den Vereinigungs-Umfang (43–64): unterhalb des
+  //    Default-Umfangs 55–79 → bester Oktav-Versatz +12, alle Töne spielbar
+  const r = mergeVoices(a, b);
+  if (r.info.autoShift !== 12 || r.info.octaveShift !== 12) {
+    fail('autoShift/octaveShift ' + r.info.autoShift + '/' + r.info.octaveShift);
+  } else if (r.info.transposed !== 5 || r.info.transposed1 !== 3 || r.info.transposed2 !== 2) {
+    fail('transposed ' + JSON.stringify([r.info.transposed, r.info.transposed1, r.info.transposed2]));
+  } else if (r.info.outOfRange.length !== 0) {
+    fail('outOfRange ' + JSON.stringify(r.info.outOfRange));
+  } else if (JSON.stringify(r.info.range) !== '[43,64]') {
+    fail('range ' + JSON.stringify(r.info.range));
+  } else {
+    console.log('PASS mergeVoices: gemeinsamer Fit über Vereinigungs-Umfang (autoShift +12, 3+2 Töne transponiert)');
+  }
+
+  // 2) Zeit-Modus: jeder Eintrag trägt t + voice, sortiert nach (t, voice),
+  //    beide Stimmen bei t=0
+  const pairs = r.melody.map((m) => `${m.voice}:${m.t}`);
+  if (r.melody.length !== 5) {
+    fail('Melodie-Länge ' + r.melody.length);
+  } else if (JSON.stringify([...pairs].sort()) !== JSON.stringify(['0:0', '0:1', '0:2', '1:0', '1:2'].sort())) {
+    fail('voice:t-Paare ' + JSON.stringify(pairs));
+  } else {
+    let sortedOk = true;
+    for (let i = 1; i < r.melody.length; i++) {
+      const x = r.melody[i - 1], y = r.melody[i];
+      if (y.t < x.t || (y.t === x.t && y.voice < x.voice)) sortedOk = false;
+    }
+    if (!sortedOk) fail('Melodie nicht nach (t, voice) sortiert');
+    else if (!r.melody.some((m) => m.t === 0 && m.voice === 0)
+      || !r.melody.some((m) => m.t === 0 && m.voice === 1)) fail('t=0 nicht in beiden Stimmen');
+    else console.log('PASS mergeVoices: Zeit-Modus (t + voice, sortiert, beide Stimmen bei t=0)');
+  }
+
+  // 3) totalBeats = Spanne (nicht Summe – beide Stimmen würden sich doppeln)
+  if (Math.abs(r.info.totalBeats - 4) > 1e-9) fail('totalBeats ' + r.info.totalBeats);
+  else console.log('PASS mergeVoices: totalBeats = Spanne (4, nicht Summe 8)');
+
+  // 4) offsetBeats: Stimme 2 startet 4 Schläge später → Spanne wächst auf 8
+  const rOff = mergeVoices(a, b, { offsetBeats: 4 });
+  if (Math.abs(rOff.info.totalBeats - 8) > 1e-9) fail('offsetBeats-Spanne ' + rOff.info.totalBeats);
+  else if (!rOff.melody.some((m) => m.voice === 1 && m.t === 4)
+    || !rOff.melody.some((m) => m.voice === 1 && m.t === 6)) fail('offsetBeats-Onsets');
+  else console.log('PASS mergeVoices: offsetBeats verschiebt Onsets von Stimme 2 (Spanne 8)');
+
+  // 5) Pausen (midi=null) lassen Zeit vergehen, ohne Note zu erzeugen
+  const rRest = mergeVoices(
+    [{ t: 0, dur: 1, midi: null }, { t: 1, dur: 1, midi: 60 }],
+    [{ t: 0, dur: 2, midi: 48 }],
+    { min: 40, max: 80 });
+  if (rRest.melody.length !== 2) fail('Pause: Melodie-Länge ' + rRest.melody.length);
+  else if (rRest.melody.some((m) => m.note === 'PAUSE')) fail('Pause: PAUSE-Eintrag');
+  else if (!rRest.melody.some((m) => m.voice === 0 && m.t === 1)) fail('Pause: Ton nach Pause bei t=1');
+  else console.log('PASS mergeVoices: Pause (midi=null) vergeht ohne Note');
+
+  // 6) Akkordtöne (dur=0/chord) tragen beats=0 und teilen den Onset
+  const rCh = mergeVoices(
+    [{ t: 0, dur: 1, midi: 60 }, { t: 0, dur: 0, midi: 64, chord: true }],
+    [{ t: 0, dur: 1, midi: 48 }],
+    { min: 40, max: 80 });
+  const zeros = rCh.melody.filter((m) => m.beats === 0);
+  if (rCh.melody.length !== 3 || zeros.length !== 1 || zeros[0].voice !== 0) {
+    fail('Akkord ' + JSON.stringify(rCh.melody));
+  } else console.log('PASS mergeVoices: Akkordton beats=0 (geteilter Onset)');
+
+  // 7) Außerhalb des Umfangs → PAUSE + Meldung mit Stimmen-Zuordnung
+  const rOut = mergeVoices(
+    [{ t: 0, dur: 2, midi: 60 }],
+    [{ t: 0, dur: 1, midi: 48 }, { t: 1, dur: 1, midi: 100 }],
+    { min: 55, max: 79 });
+  const outEntry = rOut.melody.find((m) => m.note === 'PAUSE');
+  if (!outEntry) fail('außerhalb: kein PAUSE-Eintrag');
+  else if (outEntry.outOfRange !== midiNoteName(100)) fail('außerhalb: outOfRange ' + outEntry.outOfRange);
+  else if (!rOut.info.outOfRange.some((s) => s.endsWith('(2. Stimme)'))) {
+    fail('außerhalb: keine Stimmen-Zuordnung ' + JSON.stringify(rOut.info.outOfRange));
+  } else console.log('PASS mergeVoices: außerhalb → PAUSE + Zuordnung „(2. Stimme)“');
+
+  // 8) SVG-Render: zweifarbige Striche (Stimme 1 rot, Stimme 2 blau)
+  try {
+    const svg = generateVeehSvg('Zwei-Stimmen-Merge', '', r.melody, { dyQuarter: 40 });
+    if (!svg.includes('stroke="#2c60c1"')) fail('SVG: Stimme 2 blau fehlt');
+    else if (!svg.includes('stroke="#c1272d" stroke-width="3"')) fail('SVG: Stimme 1 rot fehlt');
+    else console.log('PASS mergeVoices: SVG-Render (zweifarbig: #c1272d / #2c60c1)');
+  } catch (e) { fail('SVG-Render warf: ' + e.message); }
+
+  // 9) Ende-zu-Ende: 2-Part-MusicXML → roh × 2 → Merge (inkl. barBeats im
+  //    Roh-Pfad, den die Taktgrenzen des Merges brauchen – Taktbereich,
+  //    Schnitt an Taktwechseln). Part 2 bewusst
+  //    OHNE <time>/<key> – MusikXML-Konvention: andere Parts erben die
+  //    Attribute aus Part 1 (Erbteilung in musicxml.js); 2/4 → keine
+  //    Auffüllung kurzer Takte, Taktgrenzen [0,2,4].
+  const xml2 = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Sopran</part-name></score-part>
+    <score-part id="P2"><part-name>Baß</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><key><fifths>0</fifths></key>
+        <time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+  const inf2 = parseMusicXmlInfo(xml2);
+  if (inf2.parts !== 2 || inf2.partNames[1] !== 'Baß'
+    || inf2.notesPerPart[0] !== 3 || inf2.notesPerPart[1] !== 2) {
+    fail('parseMusicXmlInfo (2 Parts) ' + JSON.stringify(inf2));
+  } else console.log('PASS parseMusicXmlInfo: 2 Parts (Namen + Noten je Part)');
+  const ra2 = musicXmlToMelody(xml2, { part: 1, bars: 2, raw: true });
+  const rb2 = musicXmlToMelody(xml2, { part: 2, bars: 2, raw: true });
+  if (!ra2.info.barBeats || JSON.stringify(ra2.info.barBeats) !== '[0,2,4]') {
+    fail('roh barBeats ' + JSON.stringify(ra2.info.barBeats));
+  } else console.log('PASS MusicXML roh: barBeats im Roh-Pfad (Taktgrenzen des Merges)');
+  const rM = mergeVoices(ra2.score.voices[0].events, rb2.score.voices[0].events, { min: 55, max: 79 });
+  // Vereinigung 55–64 liegt vollständig im Umfang → kein Versatz nötig
+  if (rM.info.transposed !== 0 || rM.info.autoShift !== 0) {
+    fail('e2e transposed/autoShift ' + rM.info.transposed + '/' + rM.info.autoShift);
+  } else if (rM.melody.length !== 5) {
+    fail('e2e Melodie-Länge ' + rM.melody.length);
+  } else if (JSON.stringify(rM.info.range) !== '[55,64]') {
+    fail('e2e range ' + JSON.stringify(rM.info.range));
+  } else if (Math.abs(rM.info.totalBeats - 4) > 1e-9) {
+    // Spanne, nicht Summe: beide Stimmen enden mit dem letzten Ton auf Schlag 4
+    // (2/4 × 2 Takte) – die Summe (6) würde die gemeinsame Zeit doppeln.
+    fail('e2e totalBeats ' + rM.info.totalBeats);
+  } else console.log('PASS mergeVoices: Ende-zu-Ende 2-Part-MusicXML (roh → Merge, kein Versatz nötig)');
+
+  if (!ok) console.log('FAIL mergeVoices: siehe Einzelmeldungen oben');
+}
+
+// --- Zweite Stimme aus anderer Seite: Raster-Signatur + Seiten-Zuordnung
+// (Phase 2a „2. Stimme aus anderem Seite") --------------------------------
+{
+  let ok = true;
+  const fail = (msg) => { console.log('FAIL matchPages:', msg); ok = false; process.exitCode = 1; };
+
+  // 1) onsetSignature: doppelfreie, sortierte Onset-Liste als Signatur
+  const sig = onsetSignature([
+    { t: 2, dur: 1, midi: 60 }, { t: 0, dur: 1, midi: 62 },
+    { t: 2, dur: 1, midi: 64 }, // gleicher Onset (Akkordton) – zählt einmal
+    { t: 1, dur: 1, midi: 63 },
+  ]);
+  if (sig !== '0,1,2') fail('onsetSignature ' + JSON.stringify(sig));
+  else console.log('PASS onsetSignature: doppelfrei + sortiert (0,1,2)');
+  if (onsetSignature([]) !== '') fail('onsetSignature leer ' + JSON.stringify(onsetSignature([])));
+  else console.log('PASS onsetSignature: ohne Noten → leere Signatur');
+
+  // 2) Grundfall: eine Stimme-2-Seite findet ihre Gegen-Seite (gleiches
+  //    Raster), die zugeordnete Seite verlässt die 1.-Stimme-Reihe.
+  let m = matchPagesByGrid(['Raster A', 'Raster A'], [1]);
+  if (m.pairs.length !== 1 || m.pairs[0].v2 !== 1 || m.pairs[0].flow !== 0
+    || m.unmatched.length !== 0 || JSON.stringify(m.flow) !== '[0]') {
+    fail('Grundfall ' + JSON.stringify(m));
+  } else console.log('PASS matchPagesByGrid: Paar (v2=1 → flow=0), Rest-Reihe [0]');
+
+  // 3) Mehrere Paare in Dokumentreihenfolge (Hausschlüsseltanz-Fall:
+  //    Seite 2 → Seite 0, Seite 3 → Seite 1). Die Gegen-Seiten (0, 1)
+  //    bleiben als Stimme-1-Seiten in der Reihe, nur die Wahl-Seiten
+  //    (2, 3) verlassen sie.
+  m = matchPagesByGrid(['A', 'B', 'A', 'B'], [2, 3]);
+  if (m.pairs.length !== 2 || m.pairs[0].v2 !== 2 || m.pairs[0].flow !== 0
+    || m.pairs[1].v2 !== 3 || m.pairs[1].flow !== 1
+    || JSON.stringify(m.flow) !== '[0,1]') {
+    fail('Mehrfachpaare ' + JSON.stringify(m));
+  } else console.log('PASS matchPagesByGrid: zwei Paare (2→0, 3→1), Gegen-Seiten bleiben in Reihe');
+
+  // 4) Eine Seite kann nicht ihr eigenes Gegenstück sein (wahl = einzige
+  //    Seite → kein Paar, bleibt in der Reihe als Stimme 1 dran)
+  m = matchPagesByGrid(['A'], [0]);
+  if (m.pairs.length !== 0 || m.unmatched.length !== 1 || m.unmatched[0] !== 0
+    || JSON.stringify(m.flow) !== '[0]') {
+    fail('Selbst-Ausschluss ' + JSON.stringify(m));
+  } else console.log('PASS matchPagesByGrid: eigene Seite schließt sich aus (unmatched, bleibt in Reihe)');
+
+  // 5) Belegung in Dokumentreihenfolge: Seite 2 (Raster B) nimmt die erste
+  //    freie Gegen-Seite mit Raster B → Seite 1. Seite 3 (Raster C) findet
+  //    kein C in der Reihe → unmatched; Seite 1 bleibt als Stimme 1 dran.
+  m = matchPagesByGrid(['A', 'B', 'B', 'C'], [2, 3]);
+  if (m.pairs.length !== 1 || m.pairs[0].v2 !== 2 || m.pairs[0].flow !== 1
+    || m.unmatched.length !== 1 || m.unmatched[0] !== 3
+    || JSON.stringify(m.flow) !== '[0,1,3]') {
+    fail('Belegung ' + JSON.stringify(m));
+  } else console.log('PASS matchPagesByGrid: erste freie Gegen-Seite (2→1), C unmatched');
+
+  // 6) Seite ohne Noten (leere Signatur) kann kein Paar bilden
+  m = matchPagesByGrid(['', 'A'], [0]);
+  if (m.pairs.length !== 0 || m.unmatched.length !== 1 || m.unmatched[0] !== 0) {
+    fail('leere Signatur ' + JSON.stringify(m));
+  } else console.log('PASS matchPagesByGrid: leere Signatur → unmatched');
+
+  // 7) Ende-zu-Ende der Kette: zwei synthetische „Seiten" mit gleichem
+  //    Raster, unterschiedlichen Tönen → Signatur gleich → Paar → Merge →
+  //    Zeit-Modus mit beiden Stimmen (Kern des Hausschlüsseltanz-Falls:
+  //    Stimme 1 von Seite 4, Stimme 2 von Seite 5 – gleiches Raster).
+  const seite1 = [
+    { t: 0, dur: 1, midi: 60 }, { t: 1, dur: 1, midi: 62 }, { t: 2, dur: 2, midi: 64 },
+  ];
+  const seite2 = [
+    { t: 0, dur: 1, midi: 48 }, { t: 1, dur: 1, midi: 50 }, { t: 2, dur: 2, midi: 52 },
+  ];
+  const g1 = onsetSignature(seite1);
+  const g2 = onsetSignature(seite2);
+  if (g1 !== g2) fail('Raster der Testseiten stimmt nicht überein');
+  else {
+    const mm = matchPagesByGrid([g1, g2], [1]);
+    if (mm.pairs.length !== 1 || mm.pairs[0].v2 !== 1 || mm.pairs[0].flow !== 0) {
+      fail('E2E-Paar ' + JSON.stringify(mm));
+    } else {
+      const r = mergeVoices(seite1, seite2, { min: 43, max: 79 });
+      const v0 = r.melody.filter((x) => x.voice === 0).length;
+      const v1 = r.melody.filter((x) => x.voice === 1).length;
+      if (v0 !== 3 || v1 !== 3) fail('E2E-Stimmen ' + v0 + '/' + v1);
+      else if (!r.melody.every((x) => typeof x.t === 'number')) fail('E2E Zeit-Modus fehlt');
+      else console.log('PASS E2E: Seiten mit gleichem Raster → Paar → Merge (3+3 Ereignisse, Zeit-Modus)');
+    }
+  }
+
+  if (!ok) console.log('FAIL matchPages: siehe Einzelmeldungen oben');
+}
+
+// --- Zweite Stimme aus anderem Dokument: Dokument-übergreifendes
+// Raster-Matching (Phase 2b „2. Stimme aus anderem Dokument") -------------
+{
+  let ok = true;
+  const fail = (msg) => { console.log('FAIL matchDocPages:', msg); ok = false; process.exitCode = 1; };
+
+  // 1) Grundfall: Dokument-Seite findet ihre Gegen-Seite in der Haupt-Reihe
+  let dm = matchDocPages(['Raster A', 'Raster B'], ['Raster A'], [0]);
+  if (dm.pairs.length !== 1 || dm.pairs[0].doc !== 0 || dm.pairs[0].flow !== 0
+    || dm.unmatched.length !== 0) {
+    fail('Grundfall ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: Paar (Dokument 0 → Haupt 0)');
+
+  // 2) First-Fit in Reihenfolge: zwei Dokument-Seiten (beides Raster A)
+  //    belegen die erste und nächste freie Gegen-Seite (0 und 2, nicht 1).
+  dm = matchDocPages(['A', 'B', 'A'], ['A', 'A'], [0, 1]);
+  if (dm.pairs.length !== 2 || dm.pairs[0].doc !== 0 || dm.pairs[0].flow !== 0
+    || dm.pairs[1].doc !== 1 || dm.pairs[1].flow !== 2 || dm.unmatched.length !== 0) {
+    fail('First-Fit ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: First-Fit (0→0, 1→2)');
+
+  // 3) Keine Gegen-Seite mit gleichem Raster → unzugeordnet (der
+  //    Orchestrator merget nicht und meldet es).
+  dm = matchDocPages(['A'], ['C'], [0]);
+  if (dm.pairs.length !== 0 || dm.unmatched.length !== 1 || dm.unmatched[0] !== 0) {
+    fail('kein Gegenstück ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: fremdes Raster → unmatched');
+
+  // 4) Dokument-Seite ohne Noten (leere Signatur) → unmatched
+  dm = matchDocPages(['A'], [''], [0]);
+  if (dm.pairs.length !== 0 || dm.unmatched.length !== 1) {
+    fail('Seite ohne Noten ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: Seite ohne Noten → unmatched');
+
+  // 5) Eine Haupt-Seite wird nur einmal gebraucht: zweites Paar → unmatched
+  dm = matchDocPages(['A'], ['A', 'A'], [0, 1]);
+  if (dm.pairs.length !== 1 || dm.pairs[0].doc !== 0 || dm.pairs[0].flow !== 0
+    || dm.unmatched.length !== 1 || dm.unmatched[0] !== 1) {
+    fail('Haupt-Seite doppelt ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: Haupt-Seite nur einmal (1→unmatched)');
+
+  // 6) Leere Auswahl → nichts zu tun (Dokument geladen, nichts angewählt)
+  dm = matchDocPages(['A'], ['A'], []);
+  if (dm.pairs.length !== 0 || dm.unmatched.length !== 0) {
+    fail('leere Auswahl ' + JSON.stringify(dm));
+  } else console.log('PASS matchDocPages: leere Auswahl → nichts');
+
+  // 7) Ende-zu-Ende: Haupt- und Zweit-Dokument mit gleichem Raster,
+  //    unterschiedlichen Tönen → Zuordnung → Merge → Zeit-Modus, beide
+  //    Stimmen (Kern des Falls: zwei getrennte Einzel-Seiten-PDFs).
+  const haupt = [
+    { t: 0, dur: 1, midi: 60 }, { t: 1, dur: 1, midi: 62 }, { t: 2, dur: 2, midi: 64 },
+  ];
+  const zweit = [
+    { t: 0, dur: 1, midi: 48 }, { t: 1, dur: 1, midi: 50 }, { t: 2, dur: 2, midi: 52 },
+  ];
+  const gh = onsetSignature(haupt);
+  const gz = onsetSignature(zweit);
+  if (gh !== gz) fail('Raster von Haupt/Zweit stimmt nicht überein');
+  else {
+    const md = matchDocPages([gh], [gz], [0]);
+    if (md.pairs.length !== 1 || md.pairs[0].doc !== 0 || md.pairs[0].flow !== 0) {
+      fail('E2E-Paar ' + JSON.stringify(md));
+    } else {
+      const r = mergeVoices(haupt, zweit, { min: 43, max: 79 });
+      const v0 = r.melody.filter((x) => x.voice === 0).length;
+      const v1 = r.melody.filter((x) => x.voice === 1).length;
+      if (v0 !== 3 || v1 !== 3) fail('E2E-Stimmen ' + v0 + '/' + v1);
+      else if (!r.melody.every((x) => typeof x.t === 'number')) fail('E2E Zeit-Modus fehlt');
+      else console.log('PASS E2E: getrennte Dokumente, gleiches Raster → Zuordnung → Merge (3+3, Zeit-Modus)');
+    }
+  }
+
+  if (!ok) console.log('FAIL matchDocPages: siehe Einzelmeldungen oben');
+}
+
+// --- Zweite Stimme aus anderem Dokument, weitere Dateitypen
+// (Phase 2c): Signatur ohne Pausen + Schnitt von Roh-Events --------------
+{
+  let ok = true;
+  const fail = (msg) => { console.log('FAIL voice2Types:', msg); ok = false; process.exitCode = 1; };
+
+  // 1) onsetSignature: Pausen (midi = null) sind keine Angriffe – der MIDI-
+  //    Parser kennt nur Note-Ons, das OMR-Blatt trägt Pausen-Onsets.
+  const sig = onsetSignature([
+    { t: 0, dur: 1, midi: 60 }, { t: 1, dur: 1, midi: null }, { t: 2, dur: 1, midi: 62 },
+  ]);
+  if (sig !== '0,2') fail('Signatur mit Pause ' + JSON.stringify(sig));
+  else console.log('PASS onsetSignature: Pausen zählen nicht mit (0,2)');
+
+  // 2) Quelltyp-übergreifend: OMR-Seite (mit Pausen-Onsets) vs. MIDI-Stimme
+  //    (ohne Pausen) → gleiche Signatur → Paar (Kern des 2c-Falls).
+  const ocr = [
+    { t: 0, dur: 1, midi: 60 }, { t: 1, dur: 1, midi: null }, { t: 2, dur: 1, midi: 62 },
+  ];
+  const midi = [
+    { t: 0, dur: 1, midi: 60 }, { t: 2, dur: 1, midi: 55 },
+  ];
+  if (onsetSignature(ocr) !== onsetSignature(midi)) fail('Quelltyp-übergreifende Signatur');
+  else {
+    const dm = matchDocPages([onsetSignature(ocr)], [onsetSignature(midi)], [0]);
+    if (dm.pairs.length !== 1 || dm.pairs[0].doc !== 0 || dm.pairs[0].flow !== 0) {
+      fail('Quelltyp-übergreifendes Paar ' + JSON.stringify(dm));
+    } else console.log('PASS Quelltyp-übergreifend: OMR-Raster (mit Pausen) ≡ MIDI-Raster → Paar');
+  }
+
+  // 3) cutEventsAt: Onsets ab endBeat fallen raus, letzter Event wird gekappt
+  const evs = [
+    { t: 0, dur: 2, midi: 60 }, { t: 2, dur: 4, midi: 64 }, { t: 6, dur: 1, midi: 65 },
+  ];
+  const cut = cutEventsAt(evs, 3);
+  if (cut.length !== 2 || cut[0].dur !== 2 || cut[1].dur !== 1) {
+    fail('cutEventsAt Schnitt ' + JSON.stringify(cut));
+  } else console.log('PASS cutEventsAt: Schnitt bei 3 (2 Events, Dauer gekappt)');
+  const cutAll = cutEventsAt(evs, 100);
+  if (cutAll.length !== 3) fail('cutEventsAt ganz ' + cutAll.length);
+  else console.log('PASS cutEventsAt: Ende jenseits aller Events → nichts verloren');
+  const cutEmpty = cutEventsAt(evs, 0);
+  if (cutEmpty.length !== 0) fail('cutEventsAt leer ' + cutEmpty.length);
+  else console.log('PASS cutEventsAt: Schnitt vor allen Events → leer');
+
+  if (!ok) console.log('FAIL voice2Types: siehe Einzelmeldungen oben');
+}
+
+// --- pagesToRawScore: OMR-Seiten als Roh-IR inkl. zweiter Stimme ----------
+// Regression für die Dolmetscher-Ziele (Notationstext/MIDI-Export) mit
+// zweiter Stimme: buildExportScore (app.js) ruft musicxml.js
+// pagesToRawScore – vorher warf der Export mit zweiter Stimme (Part-/
+// Seiten-Wahl, Zweit-Dokument) und schloss so den Notationstext-Editor
+// in der Vorschau aus (OMR aus zwei Seiten → ABC/LilyPond).
+import { pagesToRawScore } from '../js/musicxml.js';
+{
+  const fail = (w) => { console.log(`FAIL pagesToRawScore: ${w}`); process.exitCode = 1; };
+  // Minimal-MusicXML: 3/4, divisions=1, Viertel-Notes.
+  // Note = [step, octave, alter, dur] oder Pause = [null, dur].
+  const noteXml = (n) => (n.length === 2
+    ? `<note><rest/><duration>${n[1]}</duration></note>`
+    : `<note><pitch><step>${n[0]}</step><alter>${n[2]}</alter><octave>${n[1]}</octave></pitch>`
+      + `<duration>${n[3]}</duration><type>quarter</type></note>`);
+  const mxPage = (parts) => `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list>${parts.map((_, i) => `<score-part id="P${i + 1}"><part-name>Stimme ${i + 1}</part-name></score-part>`).join('')}</part-list>
+${parts.map((bars, pi) => `<part id="P${pi + 1}">${bars.map((bar, mi) => `<measure number="${mi + 1}">${pi === 0 && mi === 0 ? '<attributes><divisions>1</divisions><key><fifths>-2</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes>' : ''}${bar.map(noteXml).join('')}</measure>`).join('')}</part>`).join('')}
+</score-partwise>`;
+  // parts = [Stimme, …]; Stimme = [Takt, …]; Takt = [Note, …]
+  // MusicXML schreibt <step> groß (STEP_SEMITONES); B♭/E♭ über <alter>-1.
+  const page = (name, parts) => ({ name, musicxml: mxPage(parts) });
+  const barA = [['C', 4, 0, 1], ['D', 4, 0, 1], ['E', 4, 0, 1]];
+  const barB = [['F', 4, 0, 1], ['G', 4, 0, 1], ['A', 4, 0, 1]];
+  const page1 = page('Seite 1', [[barA, barB]]);
+  const voice2same = [[['G', 4, 0, 1], ['F', 4, 0, 1], ['E', 4, 0, 1]],
+    [['D', 4, 0, 1], ['C', 4, 0, 1], ['B', 4, -1, 1]]];
+  const page2same = page('Seite 2', [voice2same]);
+  const voice2other = [[['G', 4, 0, 2], ['F', 4, 0, 1]],
+    [['E', 4, 0, 1], ['D', 4, 0, 1], ['C', 4, 0, 1]]];
+  const page2other = page('Seite 3', [voice2other]);
+  const voiceP2 = [[['G', 3, 0, 1], ['A', 3, 0, 1], ['B', 3, -1, 1]],
+    [['C', 4, 0, 1], ['B', 3, -1, 1], ['A', 3, 0, 1]]];
+  const twoPart = page('Zwei Parts', [[barA, barB], voiceP2]);
+
+  // 1) Eine Seite, keine Wahl → 1-Stimmen-IR, Meta der Seite
+  const s1 = pagesToRawScore([page1]);
+  if (s1.voices.length !== 1 || s1.voices[0].events.length !== 6) {
+    fail(`eine Seite: ${s1.voices.length} Stimme(n), ${s1.voices[0].events.length} Events`);
+  } else if (s1.meta.keyFifths !== -2 || s1.meta.meters[0].beats !== 3) {
+    fail(`Meta: ${JSON.stringify(s1.meta)}`);
+  } else console.log('PASS pagesToRawScore: eine Seite → 1 Stimme, 6 Events, Meta 3/4 + −2');
+
+  // 2) Zweite Seite mit gleichem Raster (Seiten-Wahl) → 2 Stimmen,
+  //    bündige Onsets (Versatz 0), eigene Tonhöhen
+  const s2 = pagesToRawScore([page1, page2same], { v2Sel: [1] });
+  const v0 = s2.voices[0].events;
+  const v1 = s2.voices[1] ? s2.voices[1].events : [];
+  if (s2.voices.length !== 2 || v0.length !== 6 || v1.length !== 6) {
+    fail(`Seiten-Wahl: ${s2.voices.length} Stimme(n), ${v0.length}+${v1.length} Events`);
+  } else if (v0.some((e, i) => e.t !== v1[i].t) || v0[0].t !== 0) {
+    fail(`Seiten-Wahl Onsets: ${JSON.stringify(v0.map((e) => e.t))} vs ${JSON.stringify(v1.map((e) => e.t))}`);
+  } else if (v0[0].midi === v1[0].midi) fail('Seiten-Wahl: gleiche Tonhöhen');
+  else console.log('PASS pagesToRawScore: Seiten-Wahl (gleiches Raster) → 2 Stimmen, bündig');
+
+  // 3) Zweite Seite mit fremdem Raster → keine Zuordnung → 1 Stimme
+  const s3 = pagesToRawScore([page1, page2other], { v2Sel: [1] });
+  // fremde Seite bleibt in der 1.-Stimme-Reihe: 6 + 5 Events (Seite 3 hat
+  // 2+3 Viertel-Notes), keine zweite Stimme
+  if (s3.voices.length !== 1 || s3.voices[0].events.length !== 11) {
+    fail(`fremdes Raster: ${s3.voices.length} Stimme(n), ${s3.voices[0].events.length} Events`);
+  } else console.log('PASS pagesToRawScore: fremdes Raster → keine 2. Stimme (1 Stimme, 11 Events)');
+
+  // 4) voice2Part: anderer Part derselben Seite → 2 Stimmen
+  const s4 = pagesToRawScore([twoPart], { voice2Part: 2 });
+  if (s4.voices.length !== 2 || s4.voices[0].events.length !== 6
+    || s4.voices[1].events.length !== 6) {
+    fail(`voice2Part: ${s4.voices.length} Stimme(n)`);
+  } else console.log('PASS pagesToRawScore: voice2Part → 2 Stimmen (je 6 Events)');
+
+  // 5) Zweit-Dokument: Roh-Events mit gleichem Raster → Paar; fremd → none
+  const docSame = [{ name: 'doc.mid', events: [
+    { t: 0, dur: 1, midi: 67 }, { t: 1, dur: 1, midi: 66 }, { t: 2, dur: 1, midi: 65 },
+    { t: 3, dur: 1, midi: 64 }, { t: 4, dur: 1, midi: 63 }, { t: 5, dur: 1, midi: 62 },
+  ] }];
+  const s5 = pagesToRawScore([page1], { docPages: docSame, docSel: [0] });
+  if (s5.voices.length !== 2 || s5.voices[1].events.length !== 6) {
+    fail(`doc gleiches Raster: ${s5.voices.length} Stimme(n)`);
+  } else if (s5.voices[1].events[0].midi !== 67) fail('doc: Tonhöhen verloren');
+  else console.log('PASS pagesToRawScore: Zweit-Dokument (gleiches Raster) → 2 Stimmen');
+  const docOther = [{ name: 'doc.mid', events: [
+    { t: 0, dur: 2, midi: 67 }, { t: 2, dur: 1, midi: 66 }, { t: 3, dur: 1, midi: 65 },
+  ] }];
+  const s6 = pagesToRawScore([page1], { docPages: docOther, docSel: [0] });
+  if (s6.voices.length !== 1) fail(`doc fremdes Raster: ${s6.voices.length} Stimme(n)`);
+  else console.log('PASS pagesToRawScore: Zweit-Dokument (fremdes Raster) → 1 Stimme');
+
+  // 6) barsTotal = Takt-Zahl (wie im Dialog): 1 Takt → 3 Viertel-Events
+  const s7 = pagesToRawScore([page1], { barsTotal: 1 });
+  if (s7.voices[0].events.length !== 3 || s7.voices[0].events[2].t !== 2) {
+    fail(`barsTotal: ${JSON.stringify(s7.voices[0].events.map((e) => e.t))}`);
+  } else console.log('PASS pagesToRawScore: barsTotal=1 Takt → 3 Events');
 }

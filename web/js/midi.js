@@ -16,6 +16,7 @@
  */
 
 import { NOTE_TO_STRING_25 } from './veeh.js';
+import { normalizeScore } from './score.js';
 
 export const VEEH_MIN = 55, VEEH_MAX = 79; // g..g''
 // Deutsche Notation (klein geschrieben): h = B natur, b = B♭
@@ -248,7 +249,8 @@ export function suggestHands(channels) {
  */
 export function midiToMelody(bytes, opts = {}) {
   const { bars = 10, channel: channelOpt = null, channel2: channel2Opt = null,
-    top = false, beatsPerBar = 4, shift = null, min = null, max = null } = opts;
+    top = false, beatsPerBar = 4, shift = null, min = null, max = null,
+    raw = false } = opts;
   const { ons, division } = parseOnsets(bytes);
   const barLen = division * beatsPerBar;
   const totalTarget = bars * beatsPerBar;
@@ -264,7 +266,7 @@ export function midiToMelody(bytes, opts = {}) {
   // Zwei-Stimmen-Modus (rechte + linke Hand): nur bei einem zweiten,
   // anderen Kanal – beide laufen auf gemeinsamer Zeitachse.
   if (!top && channel2 !== null && channel2 !== channel) {
-    return twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info });
+    return twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info, raw });
   }
 
   let sel, qpos;
@@ -296,6 +298,36 @@ export function midiToMelody(bytes, opts = {}) {
       sel.pop();
     }
     info.note = `Kanal ${channel}: ${chOns.length} Note-Ons, Abschnitt ${sel.length} Anschläge`;
+  }
+
+  // Roh-Fassung für den Dolmetscher (opts.raw): keine Anpassung an den
+  // Harfen-Umfang, keine Veeh-Namen – die Auswahl geht als rohe
+  // Onset-/Dauer-/Tonhöhenevents ins neutrale Score-Modell (score.js).
+  // Der letzte Ton wird wie im Veeh-Pfad auf das Taktende geschlossen.
+  if (raw) {
+    const events = [];
+    for (let idx = 0; idx < sel.length; idx++) {
+      const [, pitch] = sel[idx];
+      let beats;
+      if (idx + 1 < sel.length) beats = qpos[idx + 1] - qpos[idx];
+      else beats = 1.0; // Platzhalter, wird unten auf Taktende gesetzt
+      if (beats < 0.12) beats = 0.0; // Akkordton, gleiche Zeit
+      else beats = Math.max(0.25, Math.min(beats, 32.0));
+      events.push({ t: qpos[idx], dur: beats, midi: pitch, chord: beats === 0 });
+    }
+    if (events.length) {
+      let usedBeforeLast = events.slice(0, -1).reduce((s, m) => s + m.dur, 0);
+      let lastDur = Math.round((totalTarget - usedBeforeLast) * 2) / 2;
+      if (lastDur < 0.5) {
+        events.pop();
+        usedBeforeLast = events.length > 1
+          ? events.slice(0, -1).reduce((s, m) => s + m.dur, 0) : 0;
+        lastDur = Math.round((totalTarget - usedBeforeLast) * 2) / 2;
+      }
+      events[events.length - 1].dur = Math.max(0.5, lastDur);
+    }
+    info.totalBeats = totalTarget;
+    return { score: normalizeScore({ meta: {}, voices: [{ id: '0', events }] }), info };
   }
 
   // Globale Oktav-Transposition: ganzer Abschnitt wird um dasselbe Vielfache
@@ -364,7 +396,7 @@ export function midiToMelody(bytes, opts = {}) {
  * Onset der eigenen Stimme. Alle Töne beider Stimmen werden mit einem
  * einzigen Versatz in den Harfen-Umfang gelegt.
  */
-function twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info }) {
+function twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift, min, max, info, raw: rawMode }) {
   // Gemeinsamer Anfang = frühester Onset beider Kanäle (ons ist nach Tick sortiert)
   const both = ons.filter((o) => o[3] === channel || o[3] === channel2);
   if (!both.length) throw new Error(`keine Noten auf Kanal ${channel} oder ${channel2}`);
@@ -401,6 +433,21 @@ function twoChannelMelody({ ons, division, channel, channel2, totalTarget, shift
         raw.push({ voice: vi, t: g.t, pitch, beats: j === 0 ? dur : 0 });
       });
     }
+  }
+
+  // Roh-Fassung für den Dolmetscher (opts.raw): beide Kanäle als
+  // eigenständige Stimmen, kein Umfang-Fit, keine Veeh-Namen.
+  if (rawMode) {
+    const voices = [0, 1].map((vi) => ({
+      id: String(vi),
+      events: raw.filter((r) => r.voice === vi)
+        .map((r) => ({ t: r.t, dur: r.beats, midi: r.pitch, chord: r.beats === 0 })),
+    }));
+    info.totalBeats = raw.reduce((s, r) => Math.max(s, r.t + r.beats), 0);
+    info.twoVoices = true;
+    info.voice = channel;
+    info.voice2 = channel2;
+    return { score: normalizeScore({ meta: {}, voices }), info };
   }
 
   // Alle Töne beider Stimmen mit einem Versatz in den Harfen-Umfang legen
