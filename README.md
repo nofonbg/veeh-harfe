@@ -1,6 +1,6 @@
 # Notations-Dolmetscher
 
-[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-lightgrey)](LICENSE) [![Live-Demo](https://img.shields.io/badge/Live--Demo-nofonbg.github.io-2563eb?logo=githubpages&logoColor=white)](https://nofonbg.github.io/veeh-harfe/)
+[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-lightgrey)](LICENSE) [![Live-Demo](https://img.shields.io/badge/Live--Demo-nofonbg.github.io-2563eb?logo=githubpages&logoColor=white)](https://nofonbg.github.io/notations-dolmetscher/)
 
 Übersetzt eigene Notendateien (MIDI, MuseScore, MusicXML, ABC, LilyPond) oder
 aus Bild/PDF erkannte Noten (OMR, optionaler lokaler Helper) in druckbare
